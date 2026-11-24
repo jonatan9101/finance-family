@@ -95,13 +95,38 @@ class ImportWhatsAppUseCase:
                     message="No se detectaron mensajes válidos en el archivo.",
                 )
 
-            self.source_item_repo.save_all(source_items)
+            # Filter out duplicate messages already imported in this household (idempotency invariant)
+            new_source_items = []
+            seen_hashes = set()
+            duplicates_skipped = 0
+            for item in source_items:
+                if item.content_hash in seen_hashes:
+                    duplicates_skipped += 1
+                    continue
+                if self.source_item_repo.find_by_content_hash(request.household_id, item.content_hash):
+                    duplicates_skipped += 1
+                    continue
+                seen_hashes.add(item.content_hash)
+                new_source_items.append(item)
 
-            # 3. Extract candidates and chunks
+            if not new_source_items:
+                batch.mark_completed(total_items=len(source_items), processed_items=len(source_items))
+                self.batch_repo.save(batch)
+                return ImportWhatsAppResponse(
+                    batch_id=batch.id,
+                    total_messages=len(source_items),
+                    candidates_extracted=0,
+                    status=batch.status.value,
+                    message=f"Todos los mensajes ({duplicates_skipped}) ya habían sido importados anteriormente. No se crearon duplicados.",
+                )
+
+            self.source_item_repo.save_all(new_source_items)
+
+            # 3. Extract candidates and chunks (only for genuinely new messages)
             extracted_candidates = []
             all_chunks = []
 
-            for item in source_items:
+            for item in new_source_items:
                 candidate = await self.extractor.extract_candidate(item)
                 if candidate:
                     matched_account = household.match_account_from_text(

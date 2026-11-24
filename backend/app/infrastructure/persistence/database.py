@@ -135,6 +135,7 @@ class Database:
                 CREATE INDEX IF NOT EXISTS idx_entries_date ON financial_entries(transaction_date);
                 CREATE INDEX IF NOT EXISTS idx_chunks_hh ON document_chunks(household_id);
                 CREATE INDEX IF NOT EXISTS idx_accounts_hh ON accounts(household_id);
+                CREATE INDEX IF NOT EXISTS idx_source_items_hh_hash ON source_items(household_id, content_hash);
             """)
             # Idempotent schema upgrade for existing local SQLite databases
             cols = {row["name"] for row in conn.execute("PRAGMA table_info(financial_entries);").fetchall()}

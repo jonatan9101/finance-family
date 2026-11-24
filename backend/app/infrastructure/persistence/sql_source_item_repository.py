@@ -71,6 +71,30 @@ class SqlSourceItemRepository(SourceItemRepository):
         ).fetchall()
         return [self._map_row(r) for r in rows]
 
+    def find_by_content_hash(self, household_id: str, content_hash: str) -> Optional[SourceItem]:
+        if not content_hash:
+            return None
+        conn = self.db.get_connection()
+        row = conn.execute(
+            "SELECT * FROM source_items WHERE household_id = ? AND content_hash = ? LIMIT 1;",
+            (household_id, content_hash),
+        ).fetchone()
+        if not row:
+            return None
+        return self._map_row(row)
+
+    def find_by_extracted_substring(self, household_id: str, token: str) -> Optional[SourceItem]:
+        if not token:
+            return None
+        conn = self.db.get_connection()
+        row = conn.execute(
+            "SELECT * FROM source_items WHERE household_id = ? AND source_type = 'image' AND extracted_text LIKE ? LIMIT 1;",
+            (household_id, f"%{token}%"),
+        ).fetchone()
+        if not row:
+            return None
+        return self._map_row(row)
+
     def _map_row(self, row: dict) -> SourceItem:
         return SourceItem(
             id=row["id"],

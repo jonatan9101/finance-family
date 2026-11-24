@@ -22,3 +22,8 @@ class FinancialEntryNotFoundException(EntityNotFoundApplicationException):
     """Raised when the specified financial entry does not exist."""
     pass
 
+
+class DuplicateImportApplicationException(ApplicationException):
+    """Raised when an identical receipt/file or already-recorded voucher is uploaded again."""
+    pass
+

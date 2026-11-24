@@ -162,3 +162,52 @@ def test_tenant_isolation_unauthorized_access(client: DirectAsgiClient):
     attacker_headers = {"X-User-Id": "attacker-user-external"}
     res_blocked = client.get(f"/api/households/{household_id}/movements", headers=attacker_headers)
     assert res_blocked.status_code == 403
+
+
+def test_duplicate_receipt_and_whatsapp_blocked(client: DirectAsgiClient):
+    headers = {"X-User-Id": "user-dedup-admin"}
+    res_hh = client.post("/api/households", json={"name": "Hogar Dedup", "default_currency": "COP"}, headers=headers)
+    household_id = res_hh.json()["id"]
+
+    # 1. First receipt upload succeeds (201)
+    img_bytes = b"UNIQUE_RECEIPT_IMAGE_BYTES_FOR_DEDUP_TEST"
+    res1 = client.post(
+        f"/api/households/{household_id}/imports/receipt",
+        files={"file": ("factura_farmacia.png", io.BytesIO(img_bytes), "image/png")},
+        headers=headers,
+    )
+    assert res1.status_code == 201
+
+    # 2. Uploading the exact same receipt again is blocked with 409 Conflict
+    res2 = client.post(
+        f"/api/households/{household_id}/imports/receipt",
+        files={"file": ("factura_farmacia_copia.png", io.BytesIO(img_bytes), "image/png")},
+        headers=headers,
+    )
+    assert res2.status_code == 409
+    assert "duplicado" in res2.json()["detail"].lower()
+
+    # Still only 1 movement created from the receipt
+    moves = client.get(f"/api/households/{household_id}/movements", headers=headers).json()
+    assert len(moves) == 1
+
+    # 3. Re-uploading the exact same WhatsApp chat creates 0 duplicate movements
+    chat_content = "15/11/2026, 10:15 - Carlos: Pagué 20.000 de almuerzo\n"
+    res_wa1 = client.post(
+        f"/api/households/{household_id}/imports/whatsapp",
+        files={"file": ("chat.txt", io.BytesIO(chat_content.encode("utf-8")), "text/plain")},
+        headers=headers,
+    )
+    assert res_wa1.status_code == 201
+    assert res_wa1.json()["candidates_extracted"] == 1
+
+    res_wa2 = client.post(
+        f"/api/households/{household_id}/imports/whatsapp",
+        files={"file": ("chat.txt", io.BytesIO(chat_content.encode("utf-8")), "text/plain")},
+        headers=headers,
+    )
+    assert res_wa2.status_code == 201
+    assert res_wa2.json()["candidates_extracted"] == 0
+
+    moves_after = client.get(f"/api/households/{household_id}/movements", headers=headers).json()
+    assert len(moves_after) == 2

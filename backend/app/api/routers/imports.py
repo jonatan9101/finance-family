@@ -7,6 +7,7 @@ from backend.app.api.schemas import (
     ImportWhatsAppApiResponse,
 )
 from backend.app.application.use_cases.exceptions import (
+    DuplicateImportApplicationException,
     HouseholdNotFoundException,
     UnauthorizedHouseholdAccessException,
 )
@@ -45,6 +46,8 @@ async def import_whatsapp(
             status=res.status,
             message=res.message,
         )
+    except DuplicateImportApplicationException as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
     except HouseholdNotFoundException:
         raise HTTPException(status_code=404, detail="Hogar no encontrado")
     except UnauthorizedHouseholdAccessException:
@@ -78,6 +81,8 @@ async def import_receipt(
             candidate_id=res.candidate_id,
             message=res.message,
         )
+    except DuplicateImportApplicationException as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
     except HouseholdNotFoundException:
         raise HTTPException(status_code=404, detail="Hogar no encontrado")
     except UnauthorizedHouseholdAccessException:

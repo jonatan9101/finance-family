@@ -20,3 +20,11 @@ class SourceItemRepository(Protocol):
     def list_by_batch(self, household_id: str, batch_id: str) -> List[SourceItem]:
         """Lists all source items belonging to an import batch."""
         ...
+
+    def find_by_content_hash(self, household_id: str, content_hash: str) -> Optional[SourceItem]:
+        """Finds an existing source item with the exact content_hash within the household."""
+        ...
+
+    def find_by_extracted_substring(self, household_id: str, token: str) -> Optional[SourceItem]:
+        """Finds an existing image source item whose OCR text contains a unique voucher token (e.g. Comprobante No / CUS)."""
+        ...

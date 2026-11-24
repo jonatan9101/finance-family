@@ -102,6 +102,10 @@ Alineados con `backend/app/domain/shared/enums.py`:
 - `ImportReceiptApiResponse`: `{ batch_id, status, extracted_text_preview, candidate_created, candidate_id?, message }`
 - `ImportBatchResponse`: `{ id, household_id, source_type, original_filename, status, total_items, processed_items, error_summary?, created_at }`
 
+**Reglas de idempotencia y duplicados (`409 Conflict`):**
+- `POST /imports/receipt` y `POST /imports/whatsapp` devuelven `409 Conflict` con `{"detail": "..."}` cuando se detecta una carga duplicada en el hogar (`DuplicateImportApplicationException`).
+- En WhatsApp, los mensajes ya registrados en el hogar (`content_hash`) se omiten automáticamente para procesar solo mensajes nuevos.
+
 ---
 
 ### 3.4 Movimientos, Revisión, Reportes y Exportación (`/api/households/{household_id}`)

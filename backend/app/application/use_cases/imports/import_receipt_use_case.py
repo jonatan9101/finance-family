@@ -1,4 +1,6 @@
 from dataclasses import dataclass
+import hashlib
+import re
 from typing import Optional
 from backend.app.application.ports.embedding_provider import EmbeddingProvider
 from backend.app.application.ports.file_storage import FileStorage
@@ -9,6 +11,7 @@ from backend.app.application.ports.repositories.import_batch_repository import I
 from backend.app.application.ports.repositories.source_item_repository import SourceItemRepository
 from backend.app.application.ports.vector_repository import VectorRepository
 from backend.app.application.use_cases.exceptions import (
+    DuplicateImportApplicationException,
     HouseholdNotFoundException,
     UnauthorizedHouseholdAccessException,
 )
@@ -74,7 +77,30 @@ class ImportReceiptUseCase:
                 f"User {request.user_id} is not an authorized member of household {request.household_id}"
             )
 
-        # 1. Store image privately
+        # 0. Deduplication Guard 1: Exact file SHA-256 hash within this household
+        file_hash = hashlib.sha256(request.file_bytes).hexdigest()
+        existing_by_hash = self.source_item_repo.find_by_content_hash(request.household_id, file_hash)
+        if existing_by_hash:
+            raise DuplicateImportApplicationException(
+                "Esta imagen ya fue cargada anteriormente en este hogar. No se registró ningún movimiento duplicado."
+            )
+
+        # 1. Perform OCR before persisting so voucher-number duplicates are also blocked cleanly
+        ocr_result = self.ocr_extractor.extract_text(request.file_bytes, request.filename)
+
+        # Deduplication Guard 2: Same unique receipt/voucher number (Comprobante No. / CUS)
+        voucher_code = self._extract_voucher_code(ocr_result.text)
+        if voucher_code:
+            existing_by_voucher = self.source_item_repo.find_by_extracted_substring(
+                request.household_id, voucher_code
+            )
+            if existing_by_voucher:
+                raise DuplicateImportApplicationException(
+                    f"El comprobante No. {voucher_code} ya fue registrado anteriormente en este hogar. "
+                    "No se creó un movimiento duplicado."
+                )
+
+        # 2. Store image privately
         storage_path = self.file_storage.save_file(
             household_id=request.household_id,
             filename=request.filename,
@@ -83,7 +109,7 @@ class ImportReceiptUseCase:
             subfolder="receipts",
         )
 
-        # 2. Create batch
+        # 3. Create batch
         batch = ImportBatch.create(
             household_id=request.household_id,
             source_type=SourceType.IMAGE,
@@ -93,10 +119,7 @@ class ImportReceiptUseCase:
         self.batch_repo.save(batch)
 
         try:
-            # 3. Perform OCR
-            ocr_result = self.ocr_extractor.extract_text(request.file_bytes, request.filename)
-
-            # 4. Create SourceItem
+            # 4. Create SourceItem with deterministic file content_hash
             source_item = SourceItem(
                 id="",
                 household_id=request.household_id,
@@ -105,6 +128,7 @@ class ImportReceiptUseCase:
                 original_text="",
                 extracted_text=ocr_result.text,
                 storage_path=storage_path,
+                content_hash=file_hash,
                 attachment_name=request.filename,
             )
             self.source_item_repo.save_all([source_item])
@@ -149,3 +173,18 @@ class ImportReceiptUseCase:
             batch.mark_failed(str(e))
             self.batch_repo.save(batch)
             raise e
+
+    @staticmethod
+    def _extract_voucher_code(ocr_text: str) -> Optional[str]:
+        """Extracts unique voucher identifiers (Comprobante No. / CUS) to block re-cropped duplicates."""
+        if not ocr_text:
+            return None
+        patterns = [
+            r"comprobante\s*(?:no\.?|n[úu]mero)?\s*:?\s*([A-Za-z0-9]{6,30})",
+            r"\bcus\s*:?\s*(\d{6,20})\b",
+        ]
+        for pattern in patterns:
+            m = re.search(pattern, ocr_text, re.IGNORECASE)
+            if m:
+                return m.group(1).strip()
+        return None

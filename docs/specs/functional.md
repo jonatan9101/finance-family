@@ -382,3 +382,13 @@ ingresa el dinero y llevar un control financiero efectivo:
 -   El usuario puede elegir o cambiar la cuenta al corregir o aprobar un
     movimiento, y consultar balances oficiales tanto globales como
     desglosados por cuenta.
+
+### 11.6 Prevención de duplicados en comprobantes y chats
+Para proteger la integridad contable del hogar:
+-   El sistema rechaza la carga repetida de una misma imagen/comprobante
+    dentro del mismo hogar (tanto por archivo idéntico como por número
+    único de comprobante `Comprobante No.` / `CUS`) informando al
+    usuario sin crear movimientos duplicados.
+-   Al re-importar una exportación actualizada de WhatsApp, los mensajes
+    ya importados anteriormente se omiten automáticamente para procesar
+    únicamente mensajes nuevos.

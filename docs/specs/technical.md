@@ -633,7 +633,8 @@ Sourcing ni ejecución libre de SQL por el LLM.
     2. Identificador único de comprobante (`Comprobante No.` o `CUS`)
        extraído del OCR.
     Ante duplicado lanza `DuplicateImportApplicationException`, mapeado
-    a **HTTP `409 Conflict`** en `POST /api/households/{id}/imports/receipt`.
+    a **HTTP `409 Conflict`** tanto en `POST /api/households/{id}/imports/receipt`
+    como en `POST /api/households/{id}/imports/whatsapp`.
 -   `ImportWhatsAppUseCase` filtra mensajes duplicados por
     `content_hash` dentro del hogar antes de persistir, extraer
     candidatos o generar embeddings.
