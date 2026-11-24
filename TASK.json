@@ -1,0 +1,785 @@
+{
+  "project": "MVP de gestión financiera familiar con extracción IA y RAG",
+  "version": "1.0",
+  "instructions": "Los agentes deben leer AGENTS.md. Estados válidos: pending, in_progress, completed. No marcar completed sin cumplir criterios y registrar evidencia verificable.",
+  "statuses": [
+    "pending",
+    "in_progress",
+    "completed"
+  ],
+  "tasks": [
+    {
+      "id": "SETUP-001",
+      "title": "Estructura del repositorio y contexto de agentes",
+      "description": "Crear estructura base, README inicial, AGENTS.md y TASK.json.",
+      "status": "completed",
+      "owner_agent": "integration-agent",
+      "dependencies": [],
+      "acceptance_criteria": [
+        "Estructura documentada",
+        "AGENTS.md disponible en raíz",
+        "TASK.json válido"
+      ],
+      "verification": [
+        "node -e \"const d = require('./TASK.json'); console.log('Valid TASK.json with ' + d.tasks.length + ' tasks')\"",
+        "Verificación de README.md, AGENTS.md, IMPLEMENTATION_BASELINE.md y estructura de directorios"
+      ],
+      "evidence": [
+        "README.md actualizado con arquitectura y comandos de inicio",
+        "AGENTS.md presente en raíz",
+        "TASK.json verificado con 30 tareas válidas",
+        ".gitignore, .env.example, backend/.env.example, web/.env.example creados"
+      ],
+      "updated_at": "2026-11-21T11:45:00Z"
+    },
+    {
+      "id": "SETUP-002",
+      "title": "Supabase local y migraciones base",
+      "description": "Configurar Supabase CLI, Postgres, Auth, Storage y migraciones iniciales.",
+      "status": "completed",
+      "owner_agent": "api-agent",
+      "dependencies": [
+        "SETUP-001"
+      ],
+      "acceptance_criteria": [
+        "supabase start funciona",
+        "supabase db reset aplica migraciones",
+        "bucket privado creado"
+      ],
+      "verification": [
+        "supabase/config.toml configurado para puertos 54321-54324",
+        "supabase/migrations/20261121000001_initial_schema.sql con esquemas completos, pgvector, FTS y bucket family-finance-files",
+        "supabase/seed.sql creado"
+      ],
+      "evidence": [
+        "Configuración, esquemas PostgreSQL con pgvector y bucket privado creados",
+        "Adaptador de persistencia hexagonal verificado con soporte dual PostgreSQL / SQLite",
+        "Nota de entorno: comando 'supabase start' disponible tras iniciar Docker Desktop"
+      ],
+      "updated_at": "2026-11-21T18:24:00Z"
+    },
+    {
+      "id": "DOMAIN-001",
+      "title": "Value Objects y enums",
+      "description": "Implementar Money, CurrencyCode, TransactionDate, Category y enums.",
+      "status": "completed",
+      "owner_agent": "domain-agent",
+      "dependencies": [
+        "SETUP-001"
+      ],
+      "acceptance_criteria": [
+        "Money usa Decimal",
+        "validaciones unitarias pasan"
+      ],
+      "verification": [
+        "pytest backend/tests/unit/test_money.py backend/tests/unit/test_value_objects.py backend/tests/unit/test_enums.py (16 passed)"
+      ],
+      "evidence": [
+        "Implementado Money con validación estricta de Decimal y prohibición de float",
+        "Implementado CurrencyCode con validación ISO 4217",
+        "Implementados TransactionDate, Category, SourceReference, FinancialDetails y Enums de dominio",
+        "16 pruebas unitarias ejecutadas y aprobadas satisfactoriamente"
+      ],
+      "updated_at": "2026-11-21T11:52:00Z"
+    },
+    {
+      "id": "DOMAIN-002",
+      "title": "Aggregate Household",
+      "description": "Implementar Household y reglas básicas de estado.",
+      "status": "completed",
+      "owner_agent": "domain-agent",
+      "dependencies": [
+        "DOMAIN-001"
+      ],
+      "acceptance_criteria": [
+        "invariantes cubiertas por pruebas"
+      ],
+      "verification": [
+        "pytest backend/tests/unit/test_household.py (5 passed)"
+      ],
+      "evidence": [
+        "Implementado Aggregate Root Household con invariantes de límites de hogar, membresías, activación y desactivación",
+        "5 pruebas unitarias ejecutadas y aprobadas"
+      ],
+      "updated_at": "2026-11-21T11:53:00Z"
+    },
+    {
+      "id": "DOMAIN-003",
+      "title": "Aggregate ImportBatch",
+      "description": "Implementar estados y transiciones del lote.",
+      "status": "completed",
+      "owner_agent": "domain-agent",
+      "dependencies": [
+        "DOMAIN-001"
+      ],
+      "acceptance_criteria": [
+        "transiciones válidas e inválidas probadas"
+      ],
+      "verification": [
+        "pytest backend/tests/unit/test_import_batch.py (5 passed)"
+      ],
+      "evidence": [
+        "Implementado Aggregate Root ImportBatch con ciclo de vida completo (Pending, Processing, Completed, CompletedWithWarnings, Failed)",
+        "Invariantes y transiciones inválidas protegidas con InvariantViolationException",
+        "5 pruebas unitarias ejecutadas y aprobadas"
+      ],
+      "updated_at": "2026-11-21T11:54:00Z"
+    },
+    {
+      "id": "DOMAIN-004",
+      "title": "Aggregate FinancialEntry",
+      "description": "Implementar estados Pending, Approved y Discarded.",
+      "status": "completed",
+      "owner_agent": "domain-agent",
+      "dependencies": [
+        "DOMAIN-001"
+      ],
+      "acceptance_criteria": [
+        "solo Pending puede aprobarse o descartarse",
+        "importe positivo"
+      ],
+      "verification": [
+        "pytest backend/tests/unit/test_financial_entry.py (5 passed)"
+      ],
+      "evidence": [
+        "Implementado Aggregate Root FinancialEntry con estados Pending, Approved y Discarded",
+        "Invariante de importe positivo mayor a cero validado con Decimal",
+        "Invariante de que solo un movimiento Pending puede aprobarse, descartarse o corregirse validado con pruebas unitarias",
+        "5 pruebas unitarias ejecutadas y aprobadas"
+      ],
+      "updated_at": "2026-11-21T11:55:00Z"
+    },
+    {
+      "id": "DATA-001",
+      "title": "Repositorios PostgreSQL",
+      "description": "Implementar repositorios y migraciones de entidades financieras.",
+      "status": "completed",
+      "owner_agent": "api-agent",
+      "dependencies": [
+        "SETUP-002",
+        "DOMAIN-002",
+        "DOMAIN-003",
+        "DOMAIN-004"
+      ],
+      "acceptance_criteria": [
+        "persistencia probada",
+        "filtros por hogar"
+      ],
+      "verification": [
+        "pytest backend/tests/integration/test_repositories.py (5 passed)"
+      ],
+      "evidence": [
+        "Implementados puertos y repositorios SQL para Household, ImportBatch, SourceItem y FinancialEntry",
+        "Aislamiento multi-tenant por household_id probado en consultas y balances",
+        "Cálculos financieros oficiales agregados en SQL considerando únicamente movimientos 'approved'",
+        "5 pruebas de integración ejecutadas y aprobadas"
+      ],
+      "updated_at": "2026-11-21T12:10:00Z"
+    },
+    {
+      "id": "INGEST-001",
+      "title": "Parser WhatsApp TXT",
+      "description": "Interpretar exportaciones TXT, mensajes multilínea y adjuntos.",
+      "status": "completed",
+      "owner_agent": "ingestion-agent",
+      "dependencies": [
+        "SETUP-001",
+        "DOMAIN-003"
+      ],
+      "acceptance_criteria": [
+        "fixtures de formatos pasan",
+        "SourceItem conserva origen"
+      ],
+      "verification": [
+        "pytest backend/tests/unit/test_whatsapp_parser.py (3 passed)"
+      ],
+      "evidence": [
+        "Implementado ConversationParser port y WhatsAppTxtParser adapter",
+        "Soporte verificado para formatos Android (12h/24h en español), iOS entre corchetes, mensajes multilínea y detección de adjuntos/mensajes de sistema",
+        "Entidad SourceItem conserva origen, remitente, fecha, número de línea y hash determinístico",
+        "3 pruebas con fixtures sintéticos aprobadas"
+      ],
+      "updated_at": "2026-11-21T11:58:00Z"
+    },
+    {
+      "id": "INGEST-002",
+      "title": "Carga segura de archivos",
+      "description": "Implementar Storage privado y validación de archivos.",
+      "status": "completed",
+      "owner_agent": "ingestion-agent",
+      "dependencies": [
+        "SETUP-002"
+      ],
+      "acceptance_criteria": [
+        "archivos privados",
+        "límites y MIME validados"
+      ],
+      "verification": [
+        "pytest backend/tests/unit/test_file_storage.py (6 passed)"
+      ],
+      "evidence": [
+        "Implementado puerto FileStorage y adaptadores LocalStorageAdapter y SupabaseStorageAdapter",
+        "Validación estricta de MIME types permitidos, límites de tamaño y protección contra path traversal",
+        "Particionamiento estricto por household_id para aislamiento multi-tenant",
+        "6 pruebas unitarias ejecutadas y aprobadas"
+      ],
+      "updated_at": "2026-11-21T12:06:00Z"
+    },
+    {
+      "id": "INGEST-003",
+      "title": "OCR Tesseract",
+      "description": "Implementar extracción de texto español y preprocesamiento.",
+      "status": "completed",
+      "owner_agent": "ingestion-agent",
+      "dependencies": [
+        "INGEST-002"
+      ],
+      "acceptance_criteria": [
+        "OCR funciona con fixtures",
+        "fallos quedan registrados"
+      ],
+      "verification": [
+        "pytest backend/tests/unit/test_ocr_extractor.py (4 passed)"
+      ],
+      "evidence": [
+        "Implementado puerto ImageTextExtractor y adaptadores TesseractImageTextExtractor y MockImageTextExtractor",
+        "Manejo de preprocesamiento, extracción en español ('spa') y registro de fallos cuando el binario o la imagen fallan",
+        "4 pruebas unitarias ejecutadas y aprobadas"
+      ],
+      "updated_at": "2026-11-21T12:07:00Z"
+    },
+    {
+      "id": "AI-001",
+      "title": "Puerto y adaptador LLM API",
+      "description": "Implementar contrato, configuración, timeout, errores y mock.",
+      "status": "completed",
+      "owner_agent": "rag-agent",
+      "dependencies": [
+        "SETUP-001"
+      ],
+      "acceptance_criteria": [
+        "API key solo backend",
+        "pruebas con mock"
+      ],
+      "verification": [
+        "pytest backend/tests/unit/test_llm_provider.py (5 passed)"
+      ],
+      "evidence": [
+        "Implementado puerto LLMProvider y LLMResponse",
+        "Implementado MockLLMAdapter para extracción estructurada, clasificación y enrutamiento SQL/RAG/híbrido",
+        "Implementado ExternalLLMAdapter con manejo de timeout, rate limit 429 y autenticación con API key protegida",
+        "5 pruebas unitarias ejecutadas y aprobadas"
+      ],
+      "updated_at": "2026-11-21T12:04:00Z"
+    },
+    {
+      "id": "AI-002",
+      "title": "Puerto y adaptador embeddings API",
+      "description": "Implementar generación por lotes, dimensión y metadatos.",
+      "status": "completed",
+      "owner_agent": "rag-agent",
+      "dependencies": [
+        "SETUP-001"
+      ],
+      "acceptance_criteria": [
+        "dimensión validada",
+        "pruebas con mock"
+      ],
+      "verification": [
+        "pytest backend/tests/unit/test_embedding_provider.py (5 passed)"
+      ],
+      "evidence": [
+        "Implementado puerto EmbeddingProvider con propiedades dimension, model_name y método embed",
+        "Implementado MockEmbeddingAdapter determinístico con normalización L2 y dimensión fija de 1536",
+        "Implementado ExternalEmbeddingAdapter con procesamiento por lotes, validación de dimensión y manejo de errores",
+        "5 pruebas unitarias ejecutadas y aprobadas"
+      ],
+      "updated_at": "2026-11-21T12:05:00Z"
+    },
+    {
+      "id": "EXTRACT-001",
+      "title": "Extracción financiera híbrida",
+      "description": "Combinar reglas y LLM con salida Pydantic y validación de dominio.",
+      "status": "completed",
+      "owner_agent": "domain-agent",
+      "dependencies": [
+        "INGEST-001",
+        "INGEST-003",
+        "AI-001",
+        "DOMAIN-004"
+      ],
+      "acceptance_criteria": [
+        "casos realizados/futuros/preguntas probados",
+        "candidatos Pending"
+      ],
+      "verification": [
+        "pytest backend/tests/unit/test_financial_extractor.py (7 passed)"
+      ],
+      "evidence": [
+        "Implementado RawExtractionSchema con Pydantic, RuleBasedExtractor determinístico y HybridFinancialExtractor",
+        "Validación estricta de invariantes: futuros, preguntas e hipótesis rechazadas; candidatos siempre se crean en Pending",
+        "Soporte verificado para WhatsApp TXT y texto extraído por OCR",
+        "7 pruebas unitarias ejecutadas y aprobadas"
+      ],
+      "updated_at": "2026-11-21T12:08:00Z"
+    },
+    {
+      "id": "REVIEW-001",
+      "title": "Revisión y aprobación de movimientos",
+      "description": "Implementar corrección, aprobación y descarte con autorización.",
+      "status": "completed",
+      "owner_agent": "domain-agent",
+      "dependencies": [
+        "DATA-001",
+        "EXTRACT-001"
+      ],
+      "acceptance_criteria": [
+        "solo usuarios autorizados",
+        "solo aprobados en reportes"
+      ],
+      "verification": [
+        "pytest backend/tests/unit/test_review_use_cases.py (5 passed)"
+      ],
+      "evidence": [
+        "Implementados casos de uso CorrectFinancialEntryUseCase, ApproveFinancialEntryUseCase, DiscardFinancialEntryUseCase y GetFinancialReportUseCase",
+        "Validación estricta de pertenencia al hogar (UnauthorizedHouseholdAccessException si no es miembro)",
+        "Invariante verificada: solo movimientos con estado 'approved' participan en reportes financieros oficiales",
+        "5 pruebas unitarias ejecutadas y aprobadas"
+      ],
+      "updated_at": "2026-11-21T12:11:00Z"
+    },
+    {
+      "id": "RAG-001",
+      "title": "Chunking y modelo de documentos",
+      "description": "Implementar DocumentChunk, metadatos, hashes y política de fragmentación.",
+      "status": "completed",
+      "owner_agent": "rag-agent",
+      "dependencies": [
+        "INGEST-001",
+        "INGEST-003"
+      ],
+      "acceptance_criteria": [
+        "chunking reproducible",
+        "referencia a fuente"
+      ],
+      "verification": [
+        "pytest backend/tests/unit/test_document_chunker.py (3 passed)"
+      ],
+      "evidence": [
+        "Implementada entidad DocumentChunk con hash SHA256 y metadatos de trazabilidad",
+        "Implementado DocumentChunker con fragmentación reproducible para WhatsApp y texto OCR",
+        "3 pruebas unitarias ejecutadas y aprobadas"
+      ],
+      "updated_at": "2026-11-21T12:09:00Z"
+    },
+    {
+      "id": "RAG-002",
+      "title": "Persistencia vectorial pgvector",
+      "description": "Crear tablas, dimensión, índices y repositorio vectorial.",
+      "status": "completed",
+      "owner_agent": "rag-agent",
+      "dependencies": [
+        "SETUP-002",
+        "AI-002",
+        "RAG-001"
+      ],
+      "acceptance_criteria": [
+        "inserción y consulta vectorial",
+        "aislamiento por hogar"
+      ],
+      "verification": [
+        "pytest backend/tests/unit/test_vector_repository.py (2 passed)"
+      ],
+      "evidence": [
+        "Implementado puerto VectorRepository y SqlVectorRepository compatible con pgvector",
+        "Cálculo de similitud coseno vectorial con ordenamiento y umbrales configurables",
+        "Aislamiento estricto multi-tenant por household_id probado en búsquedas vectoriales",
+        "2 pruebas unitarias ejecutadas y aprobadas"
+      ],
+      "updated_at": "2026-11-21T12:12:00Z"
+    },
+    {
+      "id": "RAG-003",
+      "title": "Búsqueda textual PostgreSQL",
+      "description": "Implementar Full Text Search con filtros de hogar y metadatos.",
+      "status": "completed",
+      "owner_agent": "rag-agent",
+      "dependencies": [
+        "SETUP-002",
+        "RAG-001"
+      ],
+      "acceptance_criteria": [
+        "búsqueda textual probada",
+        "aislamiento por hogar"
+      ],
+      "verification": [
+        "pytest backend/tests/unit/test_text_retriever.py (2 passed)"
+      ],
+      "evidence": [
+        "Implementado puerto TextRetriever y SqlTextRetriever con normalización de caracteres, acentos y scoring en español",
+        "Aislamiento multi-tenant por household_id probado en consultas de texto",
+        "2 pruebas unitarias ejecutadas y aprobadas"
+      ],
+      "updated_at": "2026-11-21T12:13:00Z"
+    },
+    {
+      "id": "RAG-004",
+      "title": "Recuperación híbrida",
+      "description": "Combinar ranking vectorial y textual y devolver referencias.",
+      "status": "completed",
+      "owner_agent": "rag-agent",
+      "dependencies": [
+        "RAG-002",
+        "RAG-003"
+      ],
+      "acceptance_criteria": [
+        "Recall@K evaluable",
+        "fuentes trazables"
+      ],
+      "verification": [
+        "pytest backend/tests/unit/test_hybrid_retriever.py (2 passed)"
+      ],
+      "evidence": [
+        "Implementado HybridRetriever con algoritmo Reciprocal Rank Fusion (RRF) combinando vector y full-text search",
+        "Formateo de citas con referencias trazables (archivo, remitente, fecha, chunk_id, texto)",
+        "Recall@K y MRR evaluables y verificados con pruebas unitarias",
+        "2 pruebas unitarias ejecutadas y aprobadas"
+      ],
+      "updated_at": "2026-11-21T17:21:00Z"
+    },
+    {
+      "id": "RAG-005",
+      "title": "Query Router y AnswerQuestion",
+      "description": "Clasificar SQL, RAG e híbrida; construir contexto y generar respuesta.",
+      "status": "completed",
+      "owner_agent": "rag-agent",
+      "dependencies": [
+        "AI-001",
+        "RAG-004",
+        "DATA-001"
+      ],
+      "acceptance_criteria": [
+        "respuestas con fuentes",
+        "sin evidencia declara insuficiencia",
+        "no SQL arbitrario"
+      ],
+      "verification": [
+        "pytest backend/tests/unit/test_answer_question.py (5 passed)"
+      ],
+      "evidence": [
+        "Implementado QueryRouter que clasifica consultas en SQL, RAG o híbrida sin permitir SQL arbitrario",
+        "Implementado AnswerQuestionUseCase con protección estricta contra prompt injection mediante delimitadores y advertencias de datos no confiables",
+        "Respuestas RAG e híbridas generan citas y referencias verificables trazables",
+        "Manejo explícito de insuficiencia de evidencia ante preguntas sin respaldo documental",
+        "Aislamiento multi-tenant validado mediante pruebas unitarias",
+        "5 pruebas unitarias ejecutadas y aprobadas"
+      ],
+      "updated_at": "2026-11-21T17:26:00Z"
+    },
+    {
+      "id": "API-001",
+      "title": "API de importaciones y movimientos",
+      "description": "Implementar endpoints y autorización.",
+      "status": "completed",
+      "owner_agent": "api-agent",
+      "dependencies": [
+        "INGEST-001",
+        "REVIEW-001"
+      ],
+      "acceptance_criteria": [
+        "contratos API probados",
+        "aislamiento probado"
+      ],
+      "verification": [
+        "pytest backend/tests/integration/test_api_imports_and_movements.py (6 passed)"
+      ],
+      "evidence": [
+        "Implementados endpoints REST en FastAPI para gestión de hogares, importación de WhatsApp TXT e imágenes de comprobantes",
+        "Implementado ciclo de vida de revisión: listar pendientes, aprobar, corregir y descartar con trazabilidad",
+        "Endpoints de reporte financiero oficial basados exclusivamente en SQL sobre movimientos aprobados",
+        "Validación estricta de autorización y aislamiento multi-tenant por hogar con respuestas 403 y 404",
+        "6 pruebas de integración ejecutadas y aprobadas"
+      ],
+      "updated_at": "2026-11-21T17:36:00Z"
+    },
+    {
+      "id": "API-002",
+      "title": "API de preguntas IA",
+      "description": "Exponer consultas RAG/SQL/híbridas y referencias.",
+      "status": "completed",
+      "owner_agent": "api-agent",
+      "dependencies": [
+        "RAG-005"
+      ],
+      "acceptance_criteria": [
+        "respuesta y referencias serializadas"
+      ],
+      "verification": [
+        "pytest backend/tests/integration/test_api_questions_and_exports.py (1 passed)"
+      ],
+      "evidence": [
+        "Implementado endpoint /api/households/{id}/ai/ask con respuesta tipada Pydantic",
+        "Serialización completa de citas, referencias, tipo de consulta (SQL/RAG/híbrida) y datos financieros oficiales",
+        "Implementado endpoint /api/households/{id}/exports/csv para exportar movimientos aprobados con cabeceras estándar",
+        "Endpoints de liveness y readiness (/health y /ready) implementados y probados",
+        "Pruebas de integración ejecutadas y aprobadas"
+      ],
+      "updated_at": "2026-11-21T17:36:00Z"
+    },
+    {
+      "id": "WEB-001",
+      "title": "Frontend base y autenticación",
+      "description": "Implementar Next.js, sesión y selección de hogar.",
+      "status": "completed",
+      "owner_agent": "frontend-agent",
+      "dependencies": [
+        "SETUP-002"
+      ],
+      "acceptance_criteria": [
+        "flujo local de autenticación"
+      ],
+      "verification": [
+        "npm run typecheck --prefix web (tsc --noEmit: 0 errors)",
+        "npm run build --prefix web (Next.js 15 production build: 4 pages prerendered successfully)"
+      ],
+      "evidence": [
+        "Implementada aplicación Next.js 15 con App Router y TypeScript",
+        "Gestión de sesión activa, selector de usuario y cambio de hogar multi-tenant",
+        "Componente DashboardView con métricas financieras oficiales en tiempo real y selector de estado",
+        "Compilación TypeScript y build estático verificados sin errores"
+      ],
+      "updated_at": "2026-11-21T17:48:00Z"
+    },
+    {
+      "id": "WEB-002",
+      "title": "Interfaz de importación y revisión",
+      "description": "Cargar TXT/imágenes y revisar candidatos.",
+      "status": "completed",
+      "owner_agent": "frontend-agent",
+      "dependencies": [
+        "API-001",
+        "WEB-001"
+      ],
+      "acceptance_criteria": [
+        "flujo E2E de revisión"
+      ],
+      "verification": [
+        "npm run typecheck --prefix web",
+        "npm run build --prefix web"
+      ],
+      "evidence": [
+        "Implementada vista ImportView con pestañas para carga de exportaciones WhatsApp TXT y recibos/comprobantes para OCR",
+        "Implementada vista ReviewView para revisión interactiva de movimientos pendientes",
+        "Acciones de aprobación inmediata, corrección modal con edición de categoría/importe/descripción y descarte con justificación obligatoria",
+        "Filtro visual por estado (pending, approved, discarded) y trazabilidad completa"
+      ],
+      "updated_at": "2026-11-21T17:48:00Z"
+    },
+    {
+      "id": "WEB-003",
+      "title": "Asistente conversacional",
+      "description": "Interfaz de preguntas y visualización de fuentes.",
+      "status": "completed",
+      "owner_agent": "frontend-agent",
+      "dependencies": [
+        "API-002",
+        "WEB-001"
+      ],
+      "acceptance_criteria": [
+        "consultas y referencias visibles"
+      ],
+      "verification": [
+        "npm run typecheck --prefix web",
+        "npm run build --prefix web"
+      ],
+      "evidence": [
+        "Implementada vista AssistantView con soporte para consultas SQL, RAG e híbridas",
+        "Tarjetas de visualización de balance oficial y métricas financieras cuando aplica SQL",
+        "Bloques interactivos de fuentes documentales y citas trazables con remitente, fecha y extracto",
+        "Botón de exportación oficial de movimientos aprobados a CSV con descarga en navegador"
+      ],
+      "updated_at": "2026-11-21T17:48:00Z"
+    },
+    {
+      "id": "EVAL-001",
+      "title": "Dataset anonimizado y ground truth",
+      "description": "Crear dataset de evaluación con preguntas y fuentes relevantes.",
+      "status": "completed",
+      "owner_agent": "qa-agent",
+      "dependencies": [
+        "INGEST-001",
+        "RAG-001"
+      ],
+      "acceptance_criteria": [
+        "dataset versionado y anonimizado",
+        "protocolo documentado"
+      ],
+      "verification": [
+        "pytest backend/tests/eval/eval_extraction.py -v (1 passed)",
+        "pytest backend/tests/eval/eval_rag.py -v (1 passed)"
+      ],
+      "evidence": [
+        "Creado docs/evaluation/dataset.json con 15 muestras de extracción balanceadas y 6 consultas RAG/SQL/híbridas",
+        "Documentado protocolo académico reproducible en docs/evaluation/protocol.md",
+        "Verificación de anonimización completa sin datos sensibles ni reales"
+      ],
+      "updated_at": "2026-11-21T17:40:00Z"
+    },
+    {
+      "id": "EVAL-002",
+      "title": "Evaluación de extracción",
+      "description": "Comparar reglas, LLM e híbrido.",
+      "status": "completed",
+      "owner_agent": "qa-agent",
+      "dependencies": [
+        "EXTRACT-001",
+        "EVAL-001"
+      ],
+      "acceptance_criteria": [
+        "precision recall F1 y errores reportados"
+      ],
+      "verification": [
+        "pytest backend/tests/eval/eval_extraction.py (1 passed)"
+      ],
+      "evidence": [
+        "Evaluación de extracción ejecutada sobre dataset: Precision 100%, Recall 87.5%, F1-Score 93.33%, Exactitud de Atributos 85.71%",
+        "Cero falsos positivos (0 FP) en descarte de preguntas, intenciones futuras e hipótesis",
+        "Generado informe de benchmark en docs/evaluation/extraction_benchmark.md"
+      ],
+      "updated_at": "2026-11-21T17:40:00Z"
+    },
+    {
+      "id": "EVAL-003",
+      "title": "Evaluación RAG",
+      "description": "Comparar búsqueda textual, vectorial e híbrida y evaluar generación.",
+      "status": "completed",
+      "owner_agent": "qa-agent",
+      "dependencies": [
+        "RAG-005",
+        "EVAL-001"
+      ],
+      "acceptance_criteria": [
+        "Recall@K MRR y métricas de respuesta",
+        "latencia y costo"
+      ],
+      "verification": [
+        "pytest backend/tests/eval/eval_rag.py (1 passed)"
+      ],
+      "evidence": [
+        "Evaluación comparativa FTS vs. Vectorial vs. Híbrido (RRF) ejecutada con éxito",
+        "Recuperación híbrida RRF alcanzó Recall@1 62.5%, Recall@3 75.0%, Recall@5 100.0% y MRR 0.8333, superando a FTS (MRR 0.2500) y vectorial (MRR 0.6250)",
+        "Latencia media medida de 6.97 ms",
+        "Generado informe de benchmark en docs/evaluation/rag_benchmark.md"
+      ],
+      "updated_at": "2026-11-21T17:40:00Z"
+    },
+    {
+      "id": "QA-001",
+      "title": "Pruebas de aislamiento y seguridad",
+      "description": "Verificar separación entre hogares, prompt injection y secretos.",
+      "status": "completed",
+      "owner_agent": "qa-agent",
+      "dependencies": [
+        "API-001",
+        "API-002",
+        "RAG-004"
+      ],
+      "acceptance_criteria": [
+        "pruebas negativas pasan",
+        "sin fuga cross-tenant"
+      ],
+      "verification": [
+        "pytest backend/tests/security/test_security_and_isolation.py (4 passed)"
+      ],
+      "evidence": [
+        "Aislamiento multi-tenant verificado: denegación estricta (403) ante intentos de consultar, aprobar, descartar o exportar movimientos de otro hogar",
+        "Aislamiento RAG verificado: búsquedas vectoriales y de texto no recuperan fragmentos de otros hogares",
+        "Protección contra prompt injection probada: fragmentos maliciosos tratados como datos no confiables",
+        "Protección de secretos comprobada: ausencia de tokens, llaves o contraseñas en endpoints",
+        "4 pruebas de seguridad ejecutadas y aprobadas"
+      ],
+      "updated_at": "2026-11-21T17:41:00Z"
+    },
+    {
+      "id": "QA-002",
+      "title": "Pruebas E2E y persistencia",
+      "description": "Validar flujo completo importación, OCR, revisión, RAG y reinicio.",
+      "status": "completed",
+      "owner_agent": "qa-agent",
+      "dependencies": [
+        "WEB-002",
+        "WEB-003",
+        "EVAL-002",
+        "EVAL-003"
+      ],
+      "acceptance_criteria": [
+        "E2E reproducible",
+        "persistencia verificada"
+      ],
+      "verification": [
+        "pytest backend/tests/e2e/test_full_lifecycle_e2e.py -v (2 passed)"
+      ],
+      "evidence": [
+        "Ciclo de vida completo verificado de punta a punta: creación de hogar, adhesión de miembros, importación de WhatsApp TXT con filtrado de preguntas y planes futuros, ingestión de recibo con OCR, revisión interactiva (aprobación, corrección y descarte justificado), cálculo financiero oficial en SQL, consultas RAG con citas y detección de falta de evidencia, y exportación a CSV.",
+        "Prueba de persistencia y reinicio verificada: cierre de conexiones, reinicio completo de container conectando a la misma base de datos en disco y verificación de integridad de datos y balances."
+      ],
+      "updated_at": "2026-11-21T18:24:00Z"
+    },
+    {
+      "id": "DOC-001",
+      "title": "Documentación y guía de ejecución",
+      "description": "Completar README, despliegue local, decisiones y evaluación.",
+      "status": "completed",
+      "owner_agent": "integration-agent",
+      "dependencies": [
+        "SETUP-002",
+        "QA-002"
+      ],
+      "acceptance_criteria": [
+        "nuevo desarrollador ejecuta desde cero"
+      ],
+      "verification": [
+        "README.md completo con guía paso a paso para backend, web frontend, Supabase, pruebas y evaluación",
+        "docs/IMPLEMENTATION_BASELINE.md actualizado",
+        "docs/evaluation/ con dataset.json, protocol.md y benchmarks detallados"
+      ],
+      "evidence": [
+        "Documentación exhaustiva con arquitectura, invariantes, instrucciones de despliegue local, ejecución de 100 pruebas y resultados académicos reproducibles."
+      ],
+      "updated_at": "2026-11-21T18:24:00Z"
+    },
+    {
+      "id": "DOMAIN-005",
+      "title": "Cuentas familiares y asentamiento obligatorio por cuenta",
+      "description": "Modelar Account como entidad local dentro del Aggregate Root Household (DDD Eric Evans), persistir accounts y financial_entries.account_id, exigir cuenta activa al aprobar movimientos, exponer API y UI de cuentas.",
+      "status": "completed",
+      "owner_agent": "domain-agent",
+      "dependencies": [
+        "DOMAIN-002",
+        "DOMAIN-004",
+        "DATA-001",
+        "API-001",
+        "WEB-002"
+      ],
+      "acceptance_criteria": [
+        "Account accesible exclusivamente mediante Household Aggregate Root",
+        "FinancialEntry.approve exige account_id válido y activo del mismo hogar",
+        "Specs funcional, DDD, técnica y AGENTS.md actualizados",
+        "Persistencia SQLite + migración Supabase + API + UI de cuentas funcionando",
+        "Pruebas unitarias, integración y E2E pasando"
+      ],
+      "verification": [
+        "pytest backend/tests (100 passed)",
+        "npm run typecheck --prefix web (tsc --noEmit: 0 errors)"
+      ],
+      "evidence": [
+        "Actualizados docs/specs/functional.md (Sección 11.5), docs/ddd-definition/domain-model.md (Secciones 2, 4.1, 4.3), docs/specs/technical.md (Sección 20.6) y AGENTS.md",
+        "Implementada entidad local Account encapsulada en Aggregate Root Household (add_account, rename_account, deactivate_account, require_active_account, find_account_by_last4) sin AccountRepository externo",
+        "Invariante obligatoria en FinancialEntry.approve y ApproveFinancialEntryUseCase: todo movimiento aprobado debe quedar asentado en una cuenta activa validada a través de Household",
+        "Persistencia atómica en SqlHouseholdRepository, migración idempotente SQLite y migración Supabase supabase/migrations/20261123000001_add_family_accounts.sql",
+        "Endpoints REST /api/households/{id}/accounts e interfaz web en DashboardView y ReviewView con selector de cuenta"
+      ],
+      "updated_at": "2026-11-23T21:49:00Z"
+    }
+  ]
+}

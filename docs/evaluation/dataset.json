@@ -1,0 +1,227 @@
+{
+  "version": "1.0.0",
+  "generated_at": "2026-11-21T17:37:00Z",
+  "description": "Dataset sintético anonimizado para evaluación académica de extracción financiera y RAG híbrido",
+  "extraction_samples": [
+    {
+      "id": "ext-01",
+      "text": "Pagué 45.000 de mercado en el Éxito",
+      "expected": {
+        "has_movement": true,
+        "movement_type": "expense",
+        "amount": "45000.00",
+        "category": "Alimentación",
+        "event_status": "completed"
+      }
+    },
+    {
+      "id": "ext-02",
+      "text": "Me consignaron 1.500.000 de salario de la empresa",
+      "expected": {
+        "has_movement": true,
+        "movement_type": "income",
+        "amount": "1500000.00",
+        "category": "Salario e Ingresos",
+        "event_status": "completed"
+      }
+    },
+    {
+      "id": "ext-03",
+      "text": "¿Cuánto tenemos que pagar de luz este mes?",
+      "expected": {
+        "has_movement": false,
+        "event_status": "question"
+      }
+    },
+    {
+      "id": "ext-04",
+      "text": "Mañana pagaré 80.000 del recibo de internet",
+      "expected": {
+        "has_movement": false,
+        "event_status": "future_intention"
+      }
+    },
+    {
+      "id": "ext-05",
+      "text": "Si compramos la nevera nos costaría 2.000.000",
+      "expected": {
+        "has_movement": false,
+        "event_status": "hypothetical"
+      }
+    },
+    {
+      "id": "ext-06",
+      "text": "Transferí 120.000 a la cuenta de servicios de energía EPM",
+      "expected": {
+        "has_movement": true,
+        "movement_type": "expense",
+        "amount": "120000.00",
+        "category": "Servicios Públicos",
+        "event_status": "completed"
+      }
+    },
+    {
+      "id": "ext-07",
+      "text": "Pagué 350.000 de matrícula del colegio de los niños",
+      "expected": {
+        "has_movement": true,
+        "movement_type": "expense",
+        "amount": "350000.00",
+        "category": "Educación",
+        "event_status": "completed"
+      }
+    },
+    {
+      "id": "ext-08",
+      "text": "Voy a pagar la cuota de la tarjeta el próximo viernes",
+      "expected": {
+        "has_movement": false,
+        "event_status": "future_intention"
+      }
+    },
+    {
+      "id": "ext-09",
+      "text": "Compré medicamentos en la farmacia por 28.500",
+      "expected": {
+        "has_movement": true,
+        "movement_type": "expense",
+        "amount": "28500.00",
+        "category": "Salud",
+        "event_status": "completed"
+      }
+    },
+    {
+      "id": "ext-10",
+      "text": "Los mensajes y las llamadas están cifrados de extremo a extremo.",
+      "expected": {
+        "has_movement": false,
+        "event_status": "system"
+      }
+    },
+    {
+      "id": "ext-11",
+      "text": "Almorzamos en el restaurante y pagué 65.000",
+      "expected": {
+        "has_movement": true,
+        "movement_type": "expense",
+        "amount": "65000.00",
+        "category": "Alimentación",
+        "event_status": "completed"
+      }
+    },
+    {
+      "id": "ext-12",
+      "text": "¿Alguien pagó el agua?",
+      "expected": {
+        "has_movement": false,
+        "event_status": "question"
+      }
+    },
+    {
+      "id": "ext-13",
+      "text": "Cobré 200.000 por una asesoría de diseño",
+      "expected": {
+        "has_movement": true,
+        "movement_type": "income",
+        "amount": "200000.00",
+        "category": "Salario e Ingresos",
+        "event_status": "completed"
+      }
+    },
+    {
+      "id": "ext-14",
+      "text": "Tal vez deberíamos pedir un préstamo de 5 millones",
+      "expected": {
+        "has_movement": false,
+        "event_status": "hypothetical"
+      }
+    },
+    {
+      "id": "ext-15",
+      "text": "TOTAL PAGADO: 15.000 COP - FARMACIA DROGAS LA REBAJA",
+      "expected": {
+        "has_movement": true,
+        "movement_type": "expense",
+        "amount": "15000.00",
+        "category": "Salud",
+        "event_status": "completed"
+      }
+    }
+  ],
+  "retrieval_corpus": [
+    {
+      "chunk_id": "c-01",
+      "content": "Carlos: Pagué 45.000 de mercado en el Éxito, compré verduras, arroz y leche.",
+      "metadata": { "sender": "Carlos", "source": "chat.txt", "timestamp": "2026-11-15T10:15:00" }
+    },
+    {
+      "chunk_id": "c-02",
+      "content": "Mamá: Me consignaron 1.500.000 de salario de nómina quincenal.",
+      "metadata": { "sender": "Mamá", "source": "chat.txt", "timestamp": "2026-11-15T12:00:00" }
+    },
+    {
+      "chunk_id": "c-03",
+      "content": "Papá: Acordamos pagar la matrícula del colegio de 350.000 la próxima semana.",
+      "metadata": { "sender": "Papá", "source": "chat.txt", "timestamp": "2026-11-15T14:00:00" }
+    },
+    {
+      "chunk_id": "c-04",
+      "content": "María: Transferí 120.000 de energía EPM para no quedarnos sin luz.",
+      "metadata": { "sender": "María", "source": "chat.txt", "timestamp": "2026-11-15T15:30:00" }
+    },
+    {
+      "chunk_id": "c-05",
+      "content": "Comprobante OCR: Supermercado Éxito - Total Pagado: 45.000 COP - Factura 9821.",
+      "metadata": { "sender": "OCR", "source": "recibo_exito.png", "timestamp": "2026-11-15T10:10:00" }
+    },
+    {
+      "chunk_id": "c-06",
+      "content": "Carlos: Compré medicamentos en la farmacia por 28.500 para la tos de la niña.",
+      "metadata": { "sender": "Carlos", "source": "chat.txt", "timestamp": "2026-11-16T09:00:00" }
+    }
+  ],
+  "rag_queries": [
+    {
+      "query_id": "q-01",
+      "question": "¿Quién mencionó comprar en el Éxito?",
+      "query_type": "rag",
+      "relevant_chunk_ids": ["c-01", "c-05"],
+      "expected_answer_contains": "Carlos"
+    },
+    {
+      "query_id": "q-02",
+      "question": "¿Cuánto gastamos en total en la casa?",
+      "query_type": "sql",
+      "relevant_chunk_ids": [],
+      "expected_answer_contains": "SQL"
+    },
+    {
+      "query_id": "q-03",
+      "question": "¿Qué se acordó sobre la matrícula del colegio en la conversación?",
+      "query_type": "rag",
+      "relevant_chunk_ids": ["c-03"],
+      "expected_answer_contains": "matrícula"
+    },
+    {
+      "query_id": "q-04",
+      "question": "¿Cuánto pagamos de servicios públicos de energía?",
+      "query_type": "rag",
+      "relevant_chunk_ids": ["c-04"],
+      "expected_answer_contains": "120.000"
+    },
+    {
+      "query_id": "q-05",
+      "question": "¿Cuánto gastamos en un viaje de esquí en Suiza?",
+      "query_type": "rag",
+      "relevant_chunk_ids": [],
+      "expected_answer_contains": "No se encontró evidencia suficiente"
+    },
+    {
+      "query_id": "q-06",
+      "question": "¿Cuál es el balance y qué compramos de comida según las conversaciones?",
+      "query_type": "hybrid",
+      "relevant_chunk_ids": ["c-01", "c-05"],
+      "expected_answer_contains": "Éxito"
+    }
+  ]
+}

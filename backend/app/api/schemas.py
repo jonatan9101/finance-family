@@ -1,0 +1,152 @@
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Any, Dict, List, Optional
+from pydantic import BaseModel, Field
+
+
+# Household schemas
+class CreateHouseholdRequest(BaseModel):
+    name: str = Field(..., min_length=2, max_length=100)
+    default_currency: str = Field(default="COP", min_length=3, max_length=3)
+
+
+class AddMemberRequest(BaseModel):
+    user_id: str = Field(..., min_length=1)
+
+
+class CreateAccountRequest(BaseModel):
+    name: str = Field(..., min_length=2, max_length=100)
+    account_type: str = Field(default="savings")
+    currency: Optional[str] = Field(default=None, min_length=3, max_length=3)
+    institution: Optional[str] = Field(default=None, max_length=100)
+    last4: Optional[str] = Field(default=None, max_length=4)
+
+
+class AccountResponse(BaseModel):
+    id: str
+    household_id: str
+    name: str
+    account_type: str
+    currency: str
+    institution: Optional[str] = None
+    last4: Optional[str] = None
+    status: str
+    created_at: str
+
+
+class HouseholdMemberResponse(BaseModel):
+    user_id: str
+    is_owner: bool = False
+
+
+class HouseholdResponse(BaseModel):
+    id: str
+    name: str
+    status: str
+    default_currency: str
+    members: List[str]
+    accounts: List[AccountResponse] = []
+    created_at: str
+
+
+# Import schemas
+class ImportBatchResponse(BaseModel):
+    id: str
+    household_id: str
+    source_type: str
+    original_filename: str
+    status: str
+    total_items: int
+    processed_items: int
+    error_summary: Optional[str] = None
+    created_at: str
+
+
+class ImportWhatsAppApiResponse(BaseModel):
+    batch_id: str
+    total_messages: int
+    candidates_extracted: int
+    status: str
+    message: str
+
+
+class ImportReceiptApiResponse(BaseModel):
+    batch_id: str
+    status: str
+    extracted_text_preview: str
+    candidate_created: bool
+    candidate_id: Optional[str] = None
+    message: str
+
+
+# Financial movement review schemas
+class ApproveMovementRequest(BaseModel):
+    account_id: Optional[str] = None
+
+
+class CorrectMovementRequest(BaseModel):
+    amount: Decimal = Field(..., gt=0)
+    category: str = Field(..., min_length=1)
+    description: str = Field(..., min_length=1)
+    transaction_date: date
+    currency: str = Field(default="COP")
+    account_id: Optional[str] = None
+
+
+class DiscardMovementRequest(BaseModel):
+    reason: str = Field(..., min_length=3)
+
+
+class FinancialEntryResponse(BaseModel):
+    id: str
+    household_id: str
+    account_id: Optional[str] = None
+    account_name: Optional[str] = None
+    movement_type: str
+    amount: str
+    currency: str
+    transaction_date: str
+    category: str
+    description: str
+    review_status: str
+    source_type: str
+    file_name: Optional[str] = None
+    evidence_snippet: Optional[str] = None
+    approved_by: Optional[str] = None
+    reviewed_at: Optional[str] = None
+    discard_reason: Optional[str] = None
+
+
+class FinancialSummaryResponse(BaseModel):
+    household_id: str
+    total_income: str
+    total_expense: str
+    net_balance: str
+    approved_count: int
+    pending_count: int
+    discarded_count: int
+
+
+# AI QA Schemas
+class AskQuestionApiRequest(BaseModel):
+    question: str = Field(..., min_length=3)
+    top_k: int = Field(default=5, ge=1, le=20)
+
+
+class CitationApiResponse(BaseModel):
+    chunk_id: str
+    source_item_id: str
+    title_or_sender: str
+    date_or_time: str
+    snippet: str
+    formatted_citation: str
+
+
+class AskQuestionApiResponse(BaseModel):
+    household_id: str
+    question: str
+    query_type: str
+    answer: str
+    has_sufficient_evidence: bool
+    citations: List[CitationApiResponse]
+    sql_data: Optional[Dict[str, Any]] = None
