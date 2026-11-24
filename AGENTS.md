@@ -35,10 +35,14 @@ decisión técnica breve.
 
 ## 3. Documentos que debes leer
 
-Antes de trabajar, revisar: 1. `AGENTS.md`. 2. `TASK.json`. 3.
-`01_ESPECIFICACION_FUNCIONAL.md`. 4.
-`02_MODELO_DOMINIO_DDD_DETERMINISTICO.md`. 5.
-`03_ESPECIFICACION_TECNICA.md`. 6. `04_DESPLIEGUE_LOCAL.md`.
+Antes de trabajar, revisar:
+1. `AGENTS.md` (reglas operativas e invariantes).
+2. `TASK.json` (tablero de tareas y estado).
+3. `docs/specs/functional.md` (especificación funcional).
+4. `docs/ddd-definition/domain-model.md` (modelo de dominio DDD determinístico).
+5. `docs/specs/technical.md` (arquitectura, persistencia, seguridad e infraestructura).
+6. `docs/specs/contracts.md` (contratos HTTP Backend ↔ Frontend: rutas, DTOs, headers y errores).
+7. `docs/local/local_deploy.md` (despliegue y ejecución local).
 
 Si existe una discrepancia, no inventes una resolución silenciosa.
 Registra el conflicto y solicita decisión o documenta una propuesta en
@@ -204,11 +208,24 @@ bloqueos restantes.
 
 ## 13. Definition of Done del agente
 
-Una tarea solo puede declararse completed si: - cumple todos sus
-criterios de aceptación; - mantiene arquitectura e invariantes; -
-incluye pruebas apropiadas; - las pruebas relevantes pasan; -
-documentación y migraciones están actualizadas; - TASK.json contiene
-evidencia suficiente; - no introduce secretos ni datos sensibles.
+Una tarea o ajuste solo puede declararse completed si:
+- cumple todos sus criterios de aceptación;
+- mantiene arquitectura e invariantes;
+- incluye pruebas apropiadas y las pruebas relevantes pasan;
+- **actualiza obligatoriamente la documentación correspondiente en el mismo commit (verificado automáticamente por `.githooks/pre-commit` y `.github/workflows/docs-sync-check.yml`):**
+
+| Si el commit modifica... | Documento obligatorio en el mismo commit |
+| --- | --- |
+| `backend/app/domain/**` | `docs/ddd-definition/domain-model.md` |
+| `backend/app/application/**` o `web/features/**` | `docs/specs/functional.md` |
+| `backend/app/api/**` o `web/lib/**` | `docs/specs/contracts.md` |
+| `backend/app/infrastructure/**`, `backend/app/bootstrap.py` o `supabase/migrations/**` | `docs/specs/technical.md` |
+| Reglas operativas nuevas o lecciones aprendidas | `AGENTS.md` |
+
+- migraciones y `TASK.json` están actualizados con evidencia suficiente;
+- no introduce secretos ni datos sensibles.
+
+> **Excepción controlada:** Solo para refactors internos sin cambio de comportamiento, formato o typos se puede omitir la verificación usando `SKIP_DOCS_CHECK=1` localmente o `[skip-docs]` en el mensaje del commit / etiqueta `skip-docs-check` en el PR.
 
 ## 14. Reglas operativas aprendidas en campo (No negociables)
 
@@ -244,6 +261,19 @@ derivadas de incidentes y validaciones reales en el proyecto:
 -   Las consultas SQL e híbridas en `AnswerQuestionUseCase` deben
     incluir desglose por categoría calculado en `Decimal` únicamente
     sobre movimientos `Approved`.
+-   La ingestión debe impedir duplicados contables por hogar:
+    comprobantes/imágenes se validan por hash binario `SHA-256` y por
+    número único de comprobante (`Comprobante No.` / `CUS`) devolviendo
+    HTTP `409 Conflict`; chats de WhatsApp omiten mensajes ya importados
+    por `content_hash`.
+
+### Sincronización obligatoria de documentación (Imperativo)
+-   Ningún commit o ajuste de código se considera terminado si no
+    actualiza en el mismo commit la especificación correspondiente
+    (`docs/specs/functional.md`, `docs/ddd-definition/domain-model.md`,
+    `docs/specs/contracts.md`, `docs/specs/technical.md` y/o `AGENTS.md`).
+-   Activar el hook local en cada clon del repo con:
+    `git config core.hooksPath .githooks`.
 
 ### OCR, Gemini y entorno local
 -   `TesseractImageTextExtractor` debe detectar la instalación estándar

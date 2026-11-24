@@ -1,0 +1,59 @@
+#!/usr/bin/env sh
+set -eu
+
+if [ "${SKIP_DOCS_CHECK:-0}" = "1" ]; then
+  echo "[pre-commit] SKIP_DOCS_CHECK=1 activo: omitiendo validación de sincronización de docs."
+  exit 0
+fi
+
+STAGED=$(git diff --cached --name-only --diff-filter=ACMR)
+if [ -z "$STAGED" ]; then
+  exit 0
+fi
+
+has_match() {
+  printf '%s\n' "$STAGED" | grep -Eq "$1"
+}
+
+MISSING=""
+
+# 1. Cambios en dominio -> requieren docs/ddd-definition/domain-model.md
+if has_match '^backend/app/domain/'; then
+  if ! has_match '^docs/ddd-definition/domain-model\.md$'; then
+    MISSING="${MISSING}\n  - Cambios en backend/app/domain/ requieren actualizar docs/ddd-definition/domain-model.md"
+  fi
+fi
+
+# 2. Cambios en casos de uso o features UI -> requieren docs/specs/functional.md
+if has_match '^(backend/app/application/|web/features/)'; then
+  if ! has_match '^docs/specs/functional\.md$'; then
+    MISSING="${MISSING}\n  - Cambios en backend/app/application/ o web/features/ requieren actualizar docs/specs/functional.md"
+  fi
+fi
+
+# 3. Cambios en API o clientes web -> requieren docs/specs/contracts.md
+if has_match '^(backend/app/api/|web/lib/)'; then
+  if ! has_match '^docs/specs/contracts\.md$'; then
+    MISSING="${MISSING}\n  - Cambios en backend/app/api/ o web/lib/ requieren actualizar docs/specs/contracts.md"
+  fi
+fi
+
+# 4. Cambios en infraestructura, bootstrap o migraciones -> requieren docs/specs/technical.md
+if has_match '^(backend/app/infrastructure/|backend/app/bootstrap\.py$|supabase/migrations/)'; then
+  if ! has_match '^docs/specs/technical\.md$'; then
+    MISSING="${MISSING}\n  - Cambios en backend/app/infrastructure/, bootstrap.py o supabase/migrations/ requieren actualizar docs/specs/technical.md"
+  fi
+fi
+
+if [ -n "$MISSING" ]; then
+  echo ""
+  echo "❌ [pre-commit] Commit bloqueado: faltan actualizaciones de documentación obligatorias (AGENTS.md §13):"
+  printf '%b\n' "$MISSING"
+  echo ""
+  echo "Actualiza los documentos correspondientes y agrégalos con 'git add'."
+  echo "Solo para refactors internos/typos sin impacto funcional, usa: SKIP_DOCS_CHECK=1 git commit ..."
+  echo ""
+  exit 1
+fi
+
+exit 0

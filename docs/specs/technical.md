@@ -334,20 +334,15 @@ filtrar antes de entregar resultados.
 
 ## 11. API REST
 
-  Método   Ruta                                    Uso
-  -------- --------------------------------------- -------------------------------
-  POST     `/api/imports`                          Crear lote
-  GET      `/api/imports/{id}`                     Consultar estado
-  POST     `/api/imports/{id}/process`             Procesar
-  GET      `/api/financial-entries`                Consultar movimientos
-  PATCH    `/api/financial-entries/{id}`           Corregir candidato
-  POST     `/api/financial-entries/{id}/approve`   Aprobar
-  POST     `/api/financial-entries/{id}/discard`   Descartar
-  POST     `/api/ai/questions`                     Consultar asistente
-  GET      `/api/ai/questions/{id}`                Consultar resultado asíncrono
-  GET      `/api/exports/movements`                Exportar
-  GET      `/health`                               Liveness
-  GET      `/ready`                                Readiness
+La especificación completa y vigente de rutas HTTP, headers de
+autenticación, DTOs de request/response, enums compartidos y códigos de
+error se mantiene en una única fuente de verdad:
+
+-   [`docs/specs/contracts.md`](./contracts.md)
+
+Todo cambio en `backend/app/api/**` o en los clientes de `web/lib/**`
+debe actualizar `docs/specs/contracts.md` en el mismo commit para evitar
+desincronización entre backend y frontend.
 
 La respuesta de `/api/ai/questions` incluirá: - answer; - query_type; -
 sources; - financial_references; - evidence_sufficient; - model_metadata
@@ -628,3 +623,17 @@ Sourcing ni ejecución libre de SQL por el LLM.
         puede tomarlo del body o fallar con `400` si falta).
     -   `GET /api/households/{id}/reports/summary` incluye el desglose
         de saldo oficial por cuenta (`balance_by_account`).
+
+### 20.7 Deduplicación e idempotencia en ingestión
+-   `SourceItemRepository` expone `find_by_content_hash(household_id,
+    content_hash)` (indexado por `idx_source_items_hh_hash`) y
+    `find_by_extracted_substring(household_id, token)`.
+-   `ImportReceiptUseCase` valida en doble capa antes de persistir:
+    1. Hash binario `SHA-256` exacto de `file_bytes` en el hogar.
+    2. Identificador único de comprobante (`Comprobante No.` o `CUS`)
+       extraído del OCR.
+    Ante duplicado lanza `DuplicateImportApplicationException`, mapeado
+    a **HTTP `409 Conflict`** en `POST /api/households/{id}/imports/receipt`.
+-   `ImportWhatsAppUseCase` filtra mensajes duplicados por
+    `content_hash` dentro del hogar antes de persistir, extraer
+    candidatos o generar embeddings.

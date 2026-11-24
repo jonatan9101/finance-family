@@ -1,0 +1,88 @@
+name: Docs & Specs Sync Check
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  verify-docs-sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check skip override
+        id: skip
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            LABELS='${{ toJson(github.event.pull_request.labels.*.name) }}'
+            if echo "$LABELS" | grep -q '"skip-docs-check"'; then
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+
+          LAST_MSG=$(git log -1 --pretty=%B)
+          if echo "$LAST_MSG" | grep -q '\[skip-docs\]'; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+
+      - name: Validate code-to-docs synchronization
+        if: steps.skip.outputs.skip != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            CHANGED=$(git diff --name-only "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}")
+          else
+            BEFORE="${{ github.event.before }}"
+            if [ "$BEFORE" = "0000000000000000000000000000000000000000" ]; then
+              CHANGED=$(git diff-tree --no-commit-id --name-only -r HEAD)
+            else
+              CHANGED=$(git diff --name-only "$BEFORE" "${{ github.sha }}")
+            fi
+          fi
+
+          echo "Archivos modificados:"
+          echo "$CHANGED"
+
+          has_match() {
+            printf '%s\n' "$CHANGED" | grep -Eq "$1"
+          }
+
+          ERRORS=()
+
+          if has_match '^backend/app/domain/' && ! has_match '^docs/ddd-definition/domain-model\.md$'; then
+            ERRORS+=("Cambios en backend/app/domain/ requieren actualizar docs/ddd-definition/domain-model.md")
+          fi
+
+          if has_match '^(backend/app/application/|web/features/)' && ! has_match '^docs/specs/functional\.md$'; then
+            ERRORS+=("Cambios en backend/app/application/ o web/features/ requieren actualizar docs/specs/functional.md")
+          fi
+
+          if has_match '^(backend/app/api/|web/lib/)' && ! has_match '^docs/specs/contracts\.md$'; then
+            ERRORS+=("Cambios en backend/app/api/ o web/lib/ requieren actualizar docs/specs/contracts.md")
+          fi
+
+          if has_match '^(backend/app/infrastructure/|backend/app/bootstrap\.py$|supabase/migrations/)' && ! has_match '^docs/specs/technical\.md$'; then
+            ERRORS+=("Cambios en backend/app/infrastructure/, bootstrap.py o supabase/migrations/ requieren actualizar docs/specs/technical.md")
+          fi
+
+          if [ "${#ERRORS[@]}" -gt 0 ]; then
+            echo "::error::Faltan actualizaciones de documentación obligatorias (AGENTS.md §13):"
+            for err in "${ERRORS[@]}"; do
+              echo "  - $err"
+            done
+            echo "Si el cambio es un refactor interno o typo sin impacto en specs, agrega la etiqueta 'skip-docs-check' al PR o '[skip-docs]' al mensaje del commit."
+            exit 1
+          fi
+
+          echo "Sincronización de documentación verificada correctamente."
