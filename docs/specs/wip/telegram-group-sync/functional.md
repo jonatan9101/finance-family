@@ -133,7 +133,7 @@ Mientras el grupo vinculado esté en estado **"Escuchando mensajes e imágenes"*
 -   Se admiten fotos comprimidas enviadas en el grupo (descargando la versión de mayor resolución disponible) y archivos enviados sin compresión en formatos `JPG`, `JPEG`, `PNG`, `WEBP` y `PDF`, respetando límites máximos de tamaño configurados.
 -   En **álbumes de varias fotos (media groups)** enviados en un mismo envío, cada fotografía se procesa como un comprobante independiente (archivo, huella digital, evaluación de duplicados y candidato propio), heredando la nota/caption común del álbum cuando exista para conservar contexto y detección de cuenta familiar.
 -   Archivos en formatos no soportados o que excedan el tamaño máximo permitido se omiten de forma segura registrando una advertencia auditable sin detener la escucha del grupo.
--   El archivo original se guarda en el almacenamiento privado del hogar antes de extraer su texto.
+-   El texto del comprobante se extrae en memoria y se valida contra duplicados del hogar (huella binaria `SHA-256` y número único `Comprobante No.`/`CUS`) **antes** de persistir el archivo original en el almacenamiento privado del hogar, garantizando cero archivos duplicados o huérfanos.
 -   Cuando una imagen o documento PDF incluye nota/texto adjunto (caption), el texto leído del comprobante y el caption se consolidan en una única evidencia coherente (`SourceItem`) para extracción financiera, detección de cuenta familiar e indexación en memoria.
 -   Se mantienen plenamente vigentes las reglas de extracción para comprobantes bancarios colombianos (Transferencias Bre-B Bancolombia, Transferencias Bancolombia, Pagos PSE Bancolombia), prioridad de montos monetarios sobre códigos/años/NIT/CUS, extracción de fecha real y límites de palabra (`\b`) en categorización.
 -   **Foto no bancaria con nota adjunta financiera:** Si la imagen no contiene texto bancario legible (por ejemplo, fotografía de compras o productos), pero su caption describe un ingreso o gasto realizado con monto numérico válido (`Decimal` > 0), la evidencia combinada `[texto imagen + caption]` propone un candidato `FinancialEntry` en estado `Pending` con origen **"Comprobante de Telegram"**, conservando la fotografía original como respaldo visual.
@@ -246,9 +246,9 @@ La nueva integración convivirá sin regresiones con los flujos actuales y opera
 
 1.  Un integrante envía en el grupo vinculado una foto de un comprobante Bancolombia o un documento PDF de pago PSE, con la nota adjunta *"Pago de luz apartamento desde cuenta 7880"*.
 2.  El servicio valida que el grupo esté activo, verifica formato y tamaño admitido, descarga el archivo original y calcula su huella digital (`SHA-256`).
-3.  Si no existe duplicado binario en el hogar, guarda el archivo en el almacenamiento privado del hogar (Supabase Storage) y extrae el texto del comprobante.
-4.  El sistema consolida `[texto leído del comprobante + nota adjunta/caption]` en una única evidencia coherente (`SourceItem`).
-5.  Verifica que el número único del comprobante (`Comprobante No.` / `CUS`), si existe, no haya sido registrado previamente en el hogar.
+3.  Si no existe duplicado por identificador externo ni por huella binaria (`SHA-256`) en el hogar, extrae en memoria el texto del comprobante y consolida `[texto leído del comprobante + nota adjunta/caption]`.
+4.  Verifica que el número único del comprobante (`Comprobante No.` / `CUS`), si existe, no haya sido registrado previamente en el hogar.
+5.  Solo tras superar las 3 capas de deduplicación, guarda el archivo original en el almacenamiento privado del hogar (Supabase Storage) y persiste la evidencia coherente (`SourceItem`).
 6.  Extrae los datos financieros estructurados, sugiere la cuenta familiar coincidente (`*7880`) mediante `Household.match_account_from_text`, crea el candidato en estado `Pending` con origen **"Comprobante de Telegram"** e indexa la evidencia consolidada.
 7.  En la bandeja de revisión web, el usuario abre la vista previa privada temporal del comprobante original, verifica monto, fecha, categoría y cuenta sugerida, y aprueba el movimiento.
 
