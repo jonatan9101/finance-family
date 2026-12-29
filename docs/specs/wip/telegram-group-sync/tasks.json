@@ -44,7 +44,7 @@
       "acceptance_criteria": [
         "dependencies.py restringe X-User-Id y 'user-default' exclusivamente a APP_ENV in ('development', 'test'), nunca acepta Bearer sin firma cuando SUPABASE_JWT_SECRET existe y exige JWT válido (HS256) en APP_ENV=production.",
         "main.py configura CORS desde CORS_ALLOWED_ORIGINS explícito sin wildcard '*' junto a allow_credentials=True.",
-        "LocalStorageAdapter valida toda ruta con Path.resolve().is_relative_to() y exige prefijo '{household_id}/', bloqueando path traversal y prefix collision ('hh-1' vs 'hh-10')."
+        "LocalStorageAdapter valida toda ruta con Path.resolve().is_relative_to() y exige prefijo '{household_id}/', bloqueando path traversal y prefix collision ('hh-1' vs 'hh-10'); FileStorage expone supports_direct_signed_urls (True en SupabaseStorageAdapter, False en LocalStorageAdapter) para preservar DIP."
       ],
       "verification": [
         "backend\\.venv\\Scripts\\python.exe -m pytest backend/tests/unit/test_supabase_adapters_and_auth.py backend/tests/unit/test_local_storage_security.py -q"
@@ -197,7 +197,7 @@
         "ExtractAndIndexSourceService es reutilizado por ImportReceiptUseCase, ImportWhatsAppUseCase e IngestTelegramMessageUseCase eliminando duplicación del pipeline de extracción + cuenta + RAG.",
         "HandleTelegramChannelEventUseCase depende solo de MessagingOutboundPort (sin acoplamiento a get_updates), procesa /vincular solo en chats group/supergroup con rate-limit (5 intentos fallidos / 10 min por chat_id), persiste la vinculación mediante complete_messaging_pairing_atomic (abortando en silencio si hubo regeneración/desvinculación concurrente), envía exactamente 1 confirmación breve al vincular, guarda silencio absoluto ante fallos/doble vinculación y actualiza atómicamente external_chat_id ante migrate_to_chat_id.",
         "IngestTelegramMessageUseCase depende solo de MessagingOutboundPort, descarta en memoria grupos no vinculados o paused, ejecuta el orden sin huérfanos external_message_id -> download+SHA-256 -> OCR/PDF en memoria + consolidación caption + Comprobante No./CUS -> save_file() solo tras superar las 3 capas, agrupa en 1 lote diario contenedor 'Grupo de Telegram · YYYY-MM-DD' sin chat_id técnico y preserva el source_type exacto en cada SourceItem.",
-        "GetMovementEvidenceUrlUseCase valida membresía del hogar, pertenencia del entry_id al household_id y prefijo '{household_id}/', deriva mime_type determinísticamente desde la extensión validada (.jpg/.jpeg/.png/.webp/.pdf) y emite URL firmada (<= 300s) o ruta autenticada evidence-file cuando opera LocalStorageAdapter."
+        "GetMovementEvidenceUrlUseCase valida membresía del hogar, pertenencia del entry_id al household_id y prefijo '{household_id}/', deriva mime_type determinísticamente desde la extensión validada (.jpg/.jpeg/.png/.webp/.pdf) y decide entre URL firmada externa (<= 300s) o ruta autenticada evidence-file consultando exclusivamente file_storage.supports_direct_signed_urls (nunca isinstance sobre adaptadores concretos)."
       ],
       "verification": [
         "backend\\.venv\\Scripts\\python.exe -m pytest backend/tests/unit/test_manage_telegram_channel_use_case.py backend/tests/unit/test_telegram_channel_event_and_ingest.py backend/tests/unit/test_manage_household_members_use_case.py backend/tests/unit/ -q"

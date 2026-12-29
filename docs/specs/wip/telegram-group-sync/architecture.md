@@ -127,7 +127,8 @@ sequenceDiagram
         Repo-->>EventUC: Household propietario
         EventUC->>Household: complete_messaging_pairing(chat_id, chat_title, now)
         Household-->>EventUC: MessagingChannel en Active (hash limpiado)
-        EventUC->>Repo: save(Household)
+        EventUC->>Repo: complete_messaging_pairing_atomic(Household, "telegram", sha256(code))
+        Repo-->>EventUC: Confirmado (rowcount == 1)
         EventUC->>Gateway: send_message(chat_id, confirmación única breve solo lectura)
         EventUC-->>Poller: Vinculación completada y persistir last_update_id=update_id
     end
