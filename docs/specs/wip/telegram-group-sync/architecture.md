@@ -19,7 +19,7 @@ La integración pasiva con Telegram se incorpora al monolito modular existente s
 3. **Financial Management (`FinancialEntry` Aggregate Root):** permanece intacto en sus invariantes contables (`Decimal > 0`, estado inicial `Pending`, aprobación humana obligatoria con cuenta activa validada vía `Household`); solo enriquece `SourceReference` con `source_type` y `sender` para trazabilidad en revisión.
 4. **Knowledge Retrieval (aplicación/infraestructura):** `DocumentChunker` y `ExtractAndIndexSourceService` residen en `backend/app/application/services/` para compartir de forma limpia (DRY y DIP) extracción financiera, sugerencia de cuenta e indexación selectiva de mensajes sustantivos (`RF-08`) y comprobantes de Telegram en `document_chunks` y `document_embeddings` (`pgvector` + FTS español), manteniendo el aislamiento estricto por `household_id`.
 
-Todas las dependencias apuntan estrictamente hacia `domain` y `application`. Los casos de uso (`ManageHouseholdMembersUseCase`, `ManageTelegramChannelUseCase`, `HandleTelegramChannelEventUseCase`, `IngestTelegramMessageUseCase`, `GetMovementEvidenceUrlUseCase`) interactúan únicamente con dominio, servicios de aplicación y puertos (`MessagingGatewayPort`, `FinancialExtractor`, `ImageTextExtractor`, `FileStorage`, repositorios), ensamblados explícitamente en `backend/app/bootstrap.py`.
+Todas las dependencias apuntan estrictamente hacia `domain` y `application`. Los casos de uso (`ManageHouseholdMembersUseCase`, `ManageTelegramChannelUseCase`, `HandleTelegramChannelEventUseCase`, `IngestTelegramMessageUseCase`, `GetMovementEvidenceUrlUseCase`) interactúan únicamente con dominio, servicios de aplicación y puertos estrechos (ISP: `MessagingOutboundPort`, `FinancialExtractor`, `ImageTextExtractor`, `FileStorage`, repositorios), mientras `TelegramPollingWorker` consume `MessagingUpdateSourcePort` y `Database.try_advisory_lock()`, todo ensamblado explícitamente en `backend/app/bootstrap.py`.
 
 ---
 
@@ -30,7 +30,7 @@ flowchart LR
     subgraph Inbound["Adaptadores de Entrada"]
         WEB["Frontend Next.js (ImportView y ReviewView)"]
         API["FastAPI Routers (households, channels, movements, auth JWT)"]
-        POLL["TelegramPollingWorker (FastAPI lifespan + advisory lock)"]
+        POLL["TelegramPollingWorker (FastAPI lifespan + Database.try_advisory_lock)"]
     end
 
     subgraph Core["Núcleo de Aplicación y Dominio"]
@@ -40,7 +40,7 @@ flowchart LR
         UC_ING["IngestTelegramMessageUseCase"]
         UC_EVID["GetMovementEvidenceUrlUseCase"]
         SVC_PIPE["ExtractAndIndexSourceService y DocumentChunker (application/services)"]
-        PORTS["Puertos (MessagingGatewayPort, FinancialExtractor, FileStorage, Repos)"]
+        PORTS["Puertos ISP (MessagingUpdateSourcePort, MessagingOutboundPort, FinancialExtractor, ImageTextExtractor, FileStorage, Repos)"]
         DOM_HH["Household Aggregate Root (Account, MessagingChannel, HouseholdRole)"]
         DOM_IMP["ImportBatch y SourceItem"]
         DOM_FIN["FinancialEntry y SourceReference"]
@@ -50,7 +50,7 @@ flowchart LR
         TG_API["TelegramBotApiAdapter (httpx Long Polling + magic bytes)"]
         PG["Supabase PostgreSQL (psycopg v3 + RLS + pgvector + FTS)"]
         STG["SupabaseStorageAdapter (bucket privado + URL firmada 300s)"]
-        OCR["TesseractImageTextExtractor (Tesseract spa + pypdf)"]
+        OCR["PdfAndOcrTextExtractor (pypdf + TesseractImageTextExtractor)"]
         AI["HybridFinancialExtractor (LLMProvider + EmbeddingProvider)"]
     end
 
@@ -108,7 +108,7 @@ sequenceDiagram
     API->>ManageUC: generate_pairing_code(household_id, user_id)
     ManageUC->>Repo: get_by_id(household_id)
     Repo-->>ManageUC: Household
-    ManageUC->>Household: require_admin(user_id) y request_messaging_pairing(code_hash, ttl=10m)
+    ManageUC->>Household: verificar is_admin(user_id) y request_messaging_pairing(code_hash, ttl=10m)
     Household-->>ManageUC: MessagingChannel en PendingPairing
     ManageUC->>Repo: save(Household)
     ManageUC-->>API: code texto plano "FAM-7K9P2M" y expires_at
@@ -141,7 +141,7 @@ sequenceDiagram
     participant Poller as TelegramPollingWorker
     participant IngestUC as IngestTelegramMessageUseCase
     participant Gateway as TelegramBotApiAdapter
-    participant OCR as TesseractImageTextExtractor (Tesseract + pypdf)
+    participant OCR as PdfAndOcrTextExtractor (pypdf + Tesseract)
     participant Storage as SupabaseStorageAdapter
     participant Pipe as ExtractAndIndexSourceService
     participant DB as Repositorios PostgreSQL
@@ -156,7 +156,7 @@ sequenceDiagram
     IngestUC->>Gateway: download_file(file_id, max_bytes=10MB)
     Gateway-->>IngestUC: Bytes validados por magic bytes
     IngestUC->>DB: Validar Capa 2 (duplicado binario SHA-256 por household_id)
-    IngestUC->>OCR: extract_text(bytes, mime) en memoria
+    IngestUC->>OCR: extract_text(bytes, filename) en memoria
     OCR-->>IngestUC: Texto OCR o PDF
     IngestUC->>IngestUC: Consolidar evidencia "[texto archivo + caption]"
     IngestUC->>DB: Validar Capa 3 (duplicado Comprobante No. / CUS en household_id)
@@ -290,7 +290,7 @@ stateDiagram-v2
 3. **Composición explícita:** todas las implementaciones concretas (`TelegramBotApiAdapter`, `MockMessagingGateway`, `TelegramPollingWorker`, repositorios, adaptadores de Storage e IA) se instancian exclusivamente en `backend/app/bootstrap.py`.
 4. **Aislamiento multi-tenant y RBAC:** toda consulta y mutación exige `household_id` validado contra el usuario autenticado (JWT obligatorio en producción) y rol `HouseholdRole.ADMIN` en administración de miembros (`ManageHouseholdMembersUseCase`) y gestión del canal Telegram; reforzado en PostgreSQL con RLS mediante `is_household_member()` e `is_household_admin()`.
 5. **Solo lectura y control humano:** `MessagingChannel.read_only` es inmutable (`True`), el bot emite únicamente una confirmación breve al vincular y nunca responde mensajes ordinarios; ningún flujo automatizado crea movimientos `Approved`.
-6. **Sin sobreingeniería:** transporte Long Polling en `lifespan` de FastAPI con `pg_try_advisory_lock`, `pypdf` pure Python sin binarios del sistema operativo, cero contenedores Docker extra y cero colas distribuidas externas.
+6. **Sin sobreingeniería:** transporte Long Polling en `lifespan` de FastAPI con `Database.try_advisory_lock()`, `PdfAndOcrTextExtractor` componiendo `pypdf` pure Python sobre `TesseractImageTextExtractor`, `MessagingProvider` limitado a `telegram` (YAGNI), cero contenedores Docker extra y cero colas distribuidas externas.
 
 ---
 
@@ -300,11 +300,11 @@ stateDiagram-v2
 | --- | --- | --- |
 | **Escalación de privilegios vía RLS de `household_members` o bypass de JWT** | Crítico | Migración `20261229000001` restringe escritura en `household_members` a `is_household_admin()`; `dependencies.py` bloquea `X-User-Id` y `Bearer` sin firma en `APP_ENV=production`. |
 | **Fuerza bruta o secuestro de vinculación sobre `/vincular`** | Alto | Código Base32 de 6 caracteres almacenado solo como hash `SHA-256`, TTL 10 min, consumo single-use, rate-limit 5 intentos/10 min por `chat_id`, restricción a `group`/`supergroup`, índice único parcial `(provider, external_chat_id)` y silencio absoluto ante errores. |
-| **Colisión de polling en despliegues con múltiples workers (`409 Conflict`)** | Alto | Lock exclusivo de sesión `pg_try_advisory_lock` en PostgreSQL y lock de proceso + recomendación `--workers 1` en SQLite. |
+| **Colisión de polling en despliegues con múltiples workers (`409 Conflict`)** | Alto | Lock exclusivo encapsulado en `Database.try_advisory_lock()` (`pg_try_advisory_lock` en PostgreSQL y lock de proceso + `--workers 1` en SQLite). |
 | **Bloqueo del poller por poison pills o pérdida de mensajes por off-by-one/fallos transitorios** | Alto | Separación explícita: errores transitorios mantienen el cursor y aplican backoff con jitter; éxito y poison pills persisten `last_update_id = update.update_id` (sin `+ 1`, monótono) y solo `getUpdates` usa `offset = last_update_id + 1`. |
 | **Archivos huérfanos en Storage por comprobantes recomprimidos duplicados** | Medio | Orden estricto de deduplicación antes de `save_file()`: `external_message_id` -> `SHA-256` -> OCR/PDF en memoria + `Comprobante No.`/`CUS` -> `save_file()` solo tras superar las 3 capas. |
 | **Exposición del `TELEGRAM_BOT_TOKEN` o contenido de chats en logs** | Alto | Loggers `httpx`/`httpcore` en nivel `WARNING`, `SecretRedactingLogFilter` global para tokens Telegram/Bearer y prohibición estricta de loguear cuerpos de mensajes u OCR. |
 | **Prompt injection o alucinación financiera en flujo automático desatendido** | Alto | Pre-calificación determinística previa al LLM, `system_instruction` + delimitadores `<untrusted_source_text>` con escape, validación Pydantic y grounding obligatorio del monto sobre el texto fuente. |
 | **Pérdida de caption en álbumes partidos por reinicio** | Medio | Estrategia combinada: pre-scan de lote + caché acotada en memoria (`200` entradas, TTL `120 s`) + fallback durable por índice `idx_source_items_hh_media_group` en `source_items`. |
-| **Fuga de archivos o IDOR en descarga de comprobantes** | Alto | Validación de membresía y pertenencia del `entry_id` al `household_id`, prefijo `{household_id}/`, `is_relative_to()` en almacenamiento local, URLs firmadas `<= 300 s` (Supabase Storage o HMAC local dev/test) y `Cache-Control: no-store`. |
+| **Fuga de archivos o IDOR en descarga de comprobantes** | Alto | Validación de membresía y pertenencia del `entry_id` al `household_id`, prefijo `{household_id}/`, `is_relative_to()` en almacenamiento local, URLs firmadas `<= 300 s` en Supabase Storage (o endpoint `evidence-file` con auth estándar en dev/test) y `Cache-Control: no-store`. |
 | **Bot sin permisos para leer mensajes ordinarios en grupos de Telegram** | Medio | Documentación destacada del paso obligatorio `@BotFather /setprivacy -> Disable` en `README.md`, `local_deploy.md` y `technical.md`. |
