@@ -44,7 +44,7 @@ Los servicios automatizados no tienen autoridad para aprobar movimientos, modifi
 
 ### 4.1 Incluido
 
--   **Vinculación guiada en 3 pasos desde la sección de Importación:** Botón **"Conectar Grupo de Telegram"** exclusivo para el Administrador del hogar, que genera un código temporal de un solo uso (ejemplo: `/vincular FAM-8472`, válido por 10 minutos) acompañado de instrucciones claras sin jerga técnica.
+-   **Vinculación guiada en 3 pasos desde la sección de Importación:** Botón **"Conectar Grupo de Telegram"** exclusivo para el Administrador del hogar, que genera un código temporal de un solo uso (ejemplo: `/vincular FAM-7K9P2M`, válido por 10 minutos) acompañado de instrucciones claras sin jerga técnica.
 -   **Vinculación exclusiva 1-a-1 por hogar:** Máximo 1 grupo autorizado de Telegram vinculado por hogar a la vez, impidiendo además que un mismo grupo de Telegram quede vinculado simultáneamente a dos hogares distintos.
 -   **Operación estrictamente en modo solo lectura:** Confirmación única breve en el grupo al completarse exitosamente `/vincular <código>`, seguida de silencio absoluto ante mensajes ordinarios, códigos inválidos o expirados y cualquier evento posterior.
 -   **Gestión de estado y control desde la interfaz web:** Visualización del estado en lenguaje natural (**"Escuchando mensajes e imágenes"**, **"Pausado"** o **"Desconectado"**) y nombre del grupo vinculado para todos los integrantes del hogar; acciones de **Pausar escucha**, **Reanudar escucha** y **Desvincular grupo** restringidas al Administrador del hogar.
@@ -82,7 +82,7 @@ En la sección de Importación de la aplicación web, el Administrador del hogar
 
 **Criterios de aceptación**
 -   Requiere usuario autenticado, pertenencia válida al hogar (`household_id`) y rol **Administrador del hogar**; un miembro estándar autenticado del hogar recibe denegación de permisos (`403`) si intenta generar un código y no visualiza acciones de administración de la conexión habilitadas.
--   Al pulsar **"Conectar Grupo de Telegram"**, el sistema genera un código legible de un solo uso (formato `FAM-XXXX`, mostrado listo para copiar como `/vincular FAM-XXXX`) con vigencia exacta de **10 minutos** a partir de su emisión.
+-   Al pulsar **"Conectar Grupo de Telegram"**, el sistema genera un código legible de un solo uso (formato `FAM-XXXXXX` de 6 caracteres Base32 sin ambiguos, mostrado listo para copiar como `/vincular FAM-7K9P2M`) con vigencia exacta de **10 minutos** a partir de su emisión.
 -   La interfaz presenta una guía clara de 3 pasos en lenguaje cotidiano (sin jerga técnica): (1) agregar el asistente al grupo familiar de Telegram, (2) enviar `/vincular <código>` una sola vez en el grupo y (3) verificar en pantalla que el estado pase a **"Escuchando mensajes e imágenes"**.
 -   El límite es de **máximo 1 grupo vinculado por hogar**: si el hogar ya tiene un grupo en estado **"Escuchando mensajes e imágenes"** o **"Pausado"**, el sistema impide generar un nuevo código e informa con lenguaje claro que primero debe desvincular el grupo actual.
 -   Si el Administrador genera un nuevo código mientras existe uno previo vigente y no usado para el mismo hogar, el código anterior queda invalidado inmediatamente y solo el último emitido es válido.
@@ -226,8 +226,8 @@ La nueva integración convivirá sin regresiones con los flujos actuales y opera
 
 1.  El Administrador del hogar ingresa a la sección **Importación** de la aplicación web.
 2.  Pulsa **"Conectar Grupo de Telegram"**.
-3.  El sistema verifica rol de Administrador, hogar activo y ausencia de otro grupo vinculado; genera un código temporal de un solo uso válido por 10 minutos (ej. `/vincular FAM-8472`) y muestra la guía visual de 3 pasos.
-4.  El Administrador agrega el asistente al grupo familiar en Telegram y envía `/vincular FAM-8472` una sola vez.
+3.  El sistema verifica rol de Administrador, hogar activo y ausencia de otro grupo vinculado; genera un código temporal de un solo uso válido por 10 minutos (ej. `/vincular FAM-7K9P2M`) y muestra la guía visual de 3 pasos.
+4.  El Administrador agrega el asistente al grupo familiar en Telegram y envía `/vincular FAM-7K9P2M` una sola vez.
 5.  El sistema valida el código, verifica que el grupo no esté vinculado a otro hogar, asocia el grupo al hogar, consume el código y cambia el estado a **"Escuchando mensajes e imágenes"**.
 6.  El asistente envía una única confirmación breve en el grupo indicando que quedó conectado en modo solo lectura y que no responderá mensajes del chat.
 7.  En la aplicación web, todos los integrantes del hogar visualizan el nombre del grupo y el estado **"Escuchando mensajes e imágenes"**.
@@ -289,7 +289,7 @@ La nueva integración convivirá sin regresiones con los flujos actuales y opera
 
 | Escenario | Entrada / Acción | Resultado esperado |
 | --- | --- | --- |
-| Vinculación exitosa | Administrador pulsa **"Conectar Grupo de Telegram"**, obtiene `/vincular FAM-8472` y lo envía en el grupo familiar dentro de 10 minutos. | El grupo queda vinculado exclusivamente a ese hogar; el asistente envía una única confirmación breve en Telegram; el código queda consumido y el estado web cambia a **"Escuchando mensajes e imágenes"**. |
+| Vinculación exitosa | Administrador pulsa **"Conectar Grupo de Telegram"**, obtiene `/vincular FAM-7K9P2M` y lo envía en el grupo familiar dentro de 10 minutos. | El grupo queda vinculado exclusivamente a ese hogar; el asistente envía una única confirmación breve en Telegram; el código queda consumido y el estado web cambia a **"Escuchando mensajes e imágenes"**. |
 | Acceso no autorizado por rol | Un miembro estándar (no Administrador) intenta pausar, desvincular o generar código de vinculación. | El sistema deniega la operación (`403`) con mensaje claro sin jerga técnica; el estado del grupo permanece sin cambios. El miembro sí puede ver el estado y revisar candidatos. |
 | Captura de texto con gasto | Integrante escribe en el grupo: *"Pagué 64.500 en Farmatodo con tarjeta"*. | Silencio absoluto en Telegram; se crea 1 candidato `Pending` de gasto por `64500.00` con origen **"Grupo de Telegram"** y cuenta sugerida coincidente con tarjeta. |
 | Comprobante bancario con nota adjunta | Integrante envía foto de Transferencia Bre-B Bancolombia por `$120.000` con caption *"Mercado semanal cuenta 7880"*. | Se guarda la foto en almacenamiento privado, se combina texto del comprobante + caption, se sugiere la cuenta `*7880` y se crea 1 candidato `Pending` con origen **"Comprobante de Telegram"** y vista previa temporal en revisión. |
@@ -298,7 +298,7 @@ La nueva integración convivirá sin regresiones con los flujos actuales y opera
 | Mensaje editado en Telegram | Integrante escribe *"Pagué 50.000 de taxi"* y 2 minutos después edita el mensaje a *"Pagué 55.000 de taxi"*. | La edición posterior se ignora; se conserva el candidato original en `Pending` y cualquier ajuste se realiza en la bandeja de revisión web. |
 | Ruido cotidiano vs. texto sustantivo sin monto | Integrante envía *"Hola 👍"* y luego *"Quedamos en revisar los útiles escolares el sábado"*. | *"Hola 👍"* se descarta completamente; el segundo mensaje no invoca extracción financiera ni crea candidato, pero sí se indexa como contexto sustantivo en la memoria del hogar. |
 | Duplicado entre carga manual y Telegram | Un comprobante con `Comprobante No. 00049218` ya fue cargado manualmente y luego alguien lo reenvía al grupo de Telegram. | Se detecta duplicado dentro del hogar por `SHA-256` o `Comprobante No.`; se omite la creación de un segundo candidato y no se duplica el saldo potencial. |
-| Intento de doble vinculación (aislamiento) | Administrador del Hogar B genera `/vincular FAM-9103` e intenta enviarlo en el grupo ya vinculado al Hogar A. | La vinculación se descarta en silencio absoluto en Telegram; Hogar A conserva su conexión intacta y Hogar B no recibe información del Hogar A. |
+| Intento de doble vinculación (aislamiento) | Administrador del Hogar B genera `/vincular FAM-9R3X4N` e intenta enviarlo en el grupo ya vinculado al Hogar A. | La vinculación se descarta en silencio absoluto en Telegram; Hogar A conserva su conexión intacta y Hogar B no recibe información del Hogar A. |
 | Recuperación tras apagado | El servidor local está apagado 8 horas; durante ese tiempo llegan 2 comprobantes nuevos al grupo activo y luego se enciende el equipo. | Al arrancar, el sistema recupera automáticamente los 2 comprobantes retenidos por Telegram y crea 2 candidatos `Pending` sin duplicados. |
 | Consulta híbrida en app web | Usuario pregunta: *"¿Cuánto gastamos en alimentación este mes y qué acordamos en el grupo sobre los útiles?"*. | Los totales oficiales salen exclusivamente de movimientos `Approved` en el repositorio financiero estructurado y el contexto conversacional cita evidencias con origen **"Grupo de Telegram"** / **"Comprobante de Telegram"**. |
 

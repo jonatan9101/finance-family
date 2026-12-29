@@ -102,7 +102,7 @@ La solución reutiliza el pipeline existente de extracción financiera, detecci�
   - **`Household`** encapsula `MessagingChannel` (análogo a `Account` en `docs/ddd-definition/domain-model.md` §4.1):
     - `MessagingChannel` (`backend/app/domain/household/messaging_channel.py`):
       - Atributos: `id: str`, `household_id: str`, `provider: MessagingProvider` (`TELEGRAM = "telegram"`, extensible por OCP sin literales especulativos), `status: MessagingChannelStatus` (`"disconnected" | "pending_pairing" | "active" | "paused"`), `read_only: bool = True`, `external_chat_id: str | None`, `external_chat_title: str | None`, `pairing_code_hash: str | None`, `pairing_expires_at: datetime | None`, `linked_at: datetime | None`, `created_at: datetime`, `updated_at: datetime`.
-      - Toda creación, generación de código, vinculación, pausa, reanudación, desvinculación y migración de `chat_id` ocurre **exclusivamente** a través de métodos del Aggregate Root `Household` (`request_messaging_pairing`, `complete_messaging_pairing`, `pause_messaging_channel`, `resume_messaging_channel`, `unlink_messaging_channel`, `migrate_messaging_chat`).
+      - **Encapsulación rica (evitar `Household` como God Aggregate):** `MessagingChannel` encapsula sus propias transiciones de estado (`start_pairing`, `complete_pairing`, `pause`, `resume`, `unlink`, `migrate_chat`), mientras el Aggregate Root `Household` actúa como único punto de entrada (valida que el hogar esté activo, resuelve el canal por proveedor y delega la transición sin mutar atributos internos de `MessagingChannel` directamente).
     - `Household` mantiene `member_roles: dict[str, HouseholdRole]` (preservando la propiedad compatible `members: set[str]` como vista de las claves), garantiza que `Household.create()` registra al creador como `HouseholdRole.ADMIN`, expone la consulta pura `is_admin(user_id) -> bool` (verificada en los casos de uso según `domain-model.md §8` lanzando `AdminRoleRequiredException` → `403`) y protege en `add_member` / `remove_member` la invariante estructural de mantener al menos un `ADMIN` activo (`InvariantViolationException` → `400`).
   - **`ImportBatch`**:
     - Agrega `record_streamed_item(succeeded: bool = True, warning: str | None = None, occurred_at: datetime | None = None) -> None` para un **único lote diario contenedor por hogar** para el canal Telegram (`source_type = SourceType.TELEGRAM_TEXT`, `original_filename = f"Grupo de Telegram · {YYYY-MM-DD}"`, sin exponer `chat_id` técnico en API/UI y respaldado por índice único parcial en BD), mientras cada `SourceItem` individual conserva su `source_type` exacto (`telegram_text`, `telegram_image`, `telegram_document`).
@@ -137,8 +137,10 @@ La solución reutiliza el pipeline existente de extracción financiera, detecci�
 3. **`FinancialExtractor`** (`backend/app/application/ports/financial_extractor.py`):
    - Movido desde `infrastructure/ai/` para eliminar acoplamiento de `application/use_cases` hacia `infrastructure/`.
 4. **`HouseholdRepository`** (ampliación):
-   - `get_by_messaging_chat(provider: MessagingProvider, external_chat_id: str) -> Household | None`
-   - `get_by_pairing_code_hash(provider: MessagingProvider, pairing_code_hash: str) -> Household | None`
+   - `get_by_messaging_chat(provider: MessagingProvider, external_chat_id: str) -> Household | None` *(filtra únicamente canales con `status IN ('active', 'paused')`)*
+   - `get_by_pairing_code_hash(provider: MessagingProvider, pairing_code_hash: str) -> Household | None` *(filtra únicamente canales con `status = 'pending_pairing'`)*
+   - `complete_messaging_pairing_atomic(household: Household, provider: MessagingProvider, expected_pairing_code_hash: str) -> bool` *(actualización condicional atómica contra lost update: ejecuta `UPDATE messaging_channels SET status='active', ... WHERE household_id=? AND provider=? AND status='pending_pairing' AND pairing_code_hash=?` y retorna `rowcount == 1`; si la Web regeneró o desvinculó justo antes, retorna `False` y el poller descarta en silencio sin pisar la operación web)*.
+   *(Nota de seguridad documentada en `docs/ddd-definition/domain-model.md §12`: `get_by_messaging_chat` y `get_by_pairing_code_hash` son las únicas excepciones autorizadas de lookup sin `household_id` previo, restringidas estrictamente a la resolución de tenant entrante.)*
 5. **`ImportBatchRepository`** (ampliación):
    - `get_by_filename(household_id: str, source_type: SourceType, original_filename: str) -> ImportBatch | None`
 6. **`SourceItemRepository`** (ampliación):
@@ -158,7 +160,7 @@ La solución reutiliza el pipeline existente de extracción financiera, detecci�
 - **`PdfAndOcrTextExtractor`** (`backend/app/infrastructure/ocr/pdf_and_ocr_extractor.py`) + **`TesseractImageTextExtractor`** (`backend/app/infrastructure/ocr/tesseract_extractor.py`):
   - Respeta SRP: `TesseractImageTextExtractor` permanece dedicado exclusivamente a OCR de imágenes (Windows + `backend/tessdata/spa.traineddata`), mientras `PdfAndOcrTextExtractor` implementa `ImageTextExtractor` (`extract_text(image_bytes: bytes, filename: str) -> OCRResult`), detecta `%PDF-` por magic bytes, extrae texto con `pypdf.PdfReader` (`MAX_PDF_PAGES = 10`), aplica fallback a `self.image_ocr.extract_text(...)` sobre imágenes embebidas si el texto PDF resulta vacío (máx. 5 imágenes) y delega imágenes ordinarias directo a `TesseractImageTextExtractor`.
 - **`SqlHouseholdRepository`** y **`SqlMessagingSyncCursorRepository`**:
-  - `SqlHouseholdRepository.save()` persiste atómicamente `households`, `household_members` (con `role` real, borrando miembros removidos si aplica), `accounts` y `messaging_channels` (upsert sobre `(household_id, provider)`), y `get_by_id()` / `get_by_messaging_chat()` / `get_by_pairing_code_hash()` reconstruyen el agregado completo.
+  - `SqlHouseholdRepository.save()` persiste atómicamente `households`, `household_members` (con `role` real, borrando miembros removidos si aplica), `accounts` y `messaging_channels` (upsert sobre `(household_id, provider)`), y `get_by_id()` / `get_by_messaging_chat()` / `get_by_pairing_code_hash()` reconstruyen el agregado completo; además `complete_messaging_pairing_atomic()` protege la transición `pending_pairing -> active` frente a carreras (*lost update*) entre Web API y poller.
 - **`TelegramPollingWorker`** (`backend/app/infrastructure/messaging/telegram_polling_worker.py`):
   - Tarea `asyncio` administrada por el `lifespan` de FastAPI en `main.py`, activada solo cuando `TELEGRAM_POLLING_ENABLED=true` y `TELEGRAM_BOT_TOKEN` está configurado (`force_mock_ai=False`).
   - Ensamblado explícitamente en `backend/app/bootstrap.py`.
@@ -333,9 +335,10 @@ La solución reutiliza el pipeline existente de extracción financiera, detecci�
 ### 7.2 Indexación selectiva y citas RAG naturales (`RF-08`)
 
 - **Política determinística `is_substantive_message(text: str) -> bool`:**
-  - Normaliza espacios, elimina emojis aislados y puntuación suelta.
+  - Normaliza espacios, elimina emojis aislados, tildes (NFD) y puntuación suelta.
+  - Rechaza primero una lista corta y acotada de frases puras de cortesía normalizadas (ej. *"hola"*, *"ok"*, *"gracias"*, *"muchas gracias"*, *"muchas gracias por todo"*, *"buenos dias"*, *"buenos dias a todos"*, *"buenas tardes a todos"*, *"buenas noches familia"*, *"feliz dia"*, *"feliz noche"*, *"que descansen"*, *"un abrazo"*, *"igualmente"*) aunque superen 15 caracteres o 3 palabras.
   - Acepta para indexación únicamente si conserva `>= 15` caracteres alfanuméricos, **o** `>= 3` palabras significativas (`len >= 2`), **o** contiene un dígito junto con texto contextual (`>= 2` palabras).
-  - Descarta saludos triviales cortos (*"Hola"*, *"Ok"*, *"Gracias"*, *"Sí"*, *"Buenos días"*), emojis sueltos y multimedia no soportada sin persistir ni indexar.
+  - Descarta saludos triviales, frases de cortesía puras, emojis sueltos y multimedia no soportada sin persistir ni indexar.
 - Los mensajes sustantivos **sin** movimiento financiero se indexan en `document_chunks`/`document_embeddings` con **0 llamadas** al extractor financiero LLM.
 - `AnswerQuestionUseCase` mapea `source_type` a etiquetas naturales (`"Grupo de Telegram"`, `"Comprobante de Telegram"`, `"Chat de WhatsApp"`, `"Comprobante cargado"`), adjunta `occurred_at` y `sender`, y elimina toda jerga técnica (`"(SQL)"`, `"Gemini"`, `"API Key"`, trazas crudas) en respuestas y mensajes de error.
 
