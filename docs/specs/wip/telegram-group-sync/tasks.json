@@ -1,0 +1,302 @@
+{
+  "feature": "telegram-group-sync",
+  "title": "Integración de grupo de Telegram",
+  "version": "1.0",
+  "status": "wip",
+  "created_at": "2026-12-28T21:35:00-05:00",
+  "updated_at": "2026-12-28T21:35:00-05:00",
+  "instructions": "Estados válidos por tarea: pending, in_progress, completed. Una feature solo puede finalizarse (/feature.finish) cuando TODAS las tareas están en estado completed con evidencia verificable.",
+  "statuses": [
+    "pending",
+    "in_progress",
+    "completed"
+  ],
+  "tasks": [
+    {
+      "id": "task-001",
+      "title": "Consolidar Supabase Local, migración SQL 20261229000001 + RLS, Auth JWT por APP_ENV, CORS, PDF (pypdf) y LocalStorageAdapter seguro",
+      "description": "Cerrar todas las brechas base antes de construir la vertical de Telegram: crear la migración incremental idempotente supabase/migrations/20261229000001_telegram_group_sync.sql (backfill de rol admin, función is_household_admin, reemplazo de la política RLS insegura en household_members [CRÍTICO-02], extensión de CHECK constraints de source_type para telegram_*, columnas external_message_id y media_group_id con índices en source_items, tablas messaging_channels y messaging_sync_cursors con RLS) junto con paridad SQLite en database.py; endurecer dependencies.py por APP_ENV [CRÍTICO-01] y CORS explícito en main.py [MEDIO-02]; añadir pypdf>=5.0.0 a requirements.txt y soporte PDF con magic bytes y límite de páginas en TesseractImageTextExtractor [CRÍTICO-04] más SourceType.DOCUMENT para PDFs manuales; endurecer LocalStorageAdapter con is_relative_to() y URLs firmadas HMAC efímeras solo en dev/test [ALTO-04].",
+      "layer": "infrastructure",
+      "status": "pending",
+      "owner_agent": "",
+      "dependencies": [],
+      "acceptance_criteria": [
+        "Migración supabase/migrations/20261229000001_telegram_group_sync.sql es idempotente, no altera migraciones previas y crea/actualiza is_household_admin, RLS seguro en household_members, CHECK constraints de source_type, external_message_id (índice único parcial), media_group_id (índice), messaging_channels (UNIQUE household_id+provider, UNIQUE parcial provider+external_chat_id, CHECK read_only=TRUE, RLS) y messaging_sync_cursors (RLS sin acceso anon/authenticated).",
+        "Backfill SQL asegura al menos un 'admin' (miembro más antiguo) en hogares existentes sin admin.",
+        "database.py mantiene paridad completa e idempotente en SQLite para tests rápidos.",
+        "dependencies.py restringe X-User-Id (con uuid5 en PostgreSQL) y 'user-default' exclusivamente a APP_ENV in ('development', 'test'), nunca acepta Bearer sin firma cuando SUPABASE_JWT_SECRET existe y exige JWT válido en APP_ENV=production.",
+        "main.py usa lista explícita CORS_ALLOWED_ORIGINS en lugar de wildcard '*' con allow_credentials=True.",
+        "TesseractImageTextExtractor extrae texto de PDFs con pypdf (validando magic bytes %PDF-, límite <= 10 páginas y fallback OCR sobre imágenes embebidas) e ImportReceiptUseCase asigna SourceType.DOCUMENT a PDFs manuales.",
+        "LocalStorageAdapter valida rutas con Path.resolve().is_relative_to(), exige prefijo '{household_id}/' y firma URLs locales temporales con HMAC-SHA256 (<= 300s)."
+      ],
+      "verification": [
+        "backend\\.venv\\Scripts\\python.exe -m pytest backend/tests/unit/ backend/tests/integration/ -q"
+      ],
+      "files_modified": [],
+      "evidence": [],
+      "notes": "",
+      "updated_at": "2026-12-28T21:35:00-05:00"
+    },
+    {
+      "id": "task-002",
+      "title": "Modelar dominio DDD: HouseholdRole, MessagingChannel en Household, ImportBatch diario y SourceReference/SourceItem",
+      "description": "Extender el núcleo de dominio puro (sin dependencias de infraestructura) incorporando HouseholdRole (ADMIN, MEMBER), MessagingProvider (telegram, whatsapp_web), MessagingChannelStatus (disconnected, pending_pairing, active, paused) y SourceType (telegram_text, telegram_image, telegram_document); crear la entidad local MessagingChannel encapsulada exclusivamente dentro del Aggregate Root Household con todas sus reglas e invariantes; añadir ImportBatch.record_streamed_item(), SourceItem (external_message_id, media_group_id) y enriquecer SourceReference con source_type y sender.",
+      "layer": "domain",
+      "status": "pending",
+      "owner_agent": "",
+      "dependencies": [
+        "task-001"
+      ],
+      "acceptance_criteria": [
+        "MessagingChannel vive en backend/app/domain/household/messaging_channel.py, impone read_only=True inmutable y nunca tiene repositorio independiente.",
+        "Household gestiona member_roles (manteniendo propiedad members compatible), asigna HouseholdRole.ADMIN al creador en Household.create(), impide dejar un hogar sin admin y expone require_admin, is_admin, get_member_role, request_messaging_pairing, complete_messaging_pairing, pause_messaging_channel, resume_messaging_channel, unlink_messaging_channel y migrate_messaging_chat.",
+        "Household impide generar un nuevo código si ya existe un canal active o paused para el mismo provider, invalida el código anterior si se regenera en pending_pairing, rechaza códigos expirados (> 10 min) y limpia pairing_code_hash y pairing_expires_at al vincular.",
+        "ImportBatch.record_streamed_item() actualiza contadores y mantiene estado válido sin reabrir lotes Failed.",
+        "SourceItem soporta external_message_id y media_group_id; SourceReference expone source_type y sender.",
+        "Pruebas unitarias de dominio validan todas las invariantes y confirman que backend/app/domain/ no importa librerías externas ni capas superiores."
+      ],
+      "verification": [
+        "backend\\.venv\\Scripts\\python.exe -m pytest backend/tests/unit/test_household_messaging_channel.py backend/tests/unit/ -q"
+      ],
+      "files_modified": [],
+      "evidence": [],
+      "notes": "",
+      "updated_at": "2026-12-28T21:35:00-05:00"
+    },
+    {
+      "id": "task-003",
+      "title": "Actualizar repositorios SQL (Household, MessagingSyncCursor, ImportBatch, SourceItem y FinancialEntry)",
+      "description": "Persistir y reconstruir roles de miembros y MessagingChannel de forma atómica dentro de SqlHouseholdRepository (sin repositorio separado de canales), implementar SqlMessagingSyncCursorRepository para persistencia durable de last_update_id, ampliar SqlImportBatchRepository y SqlSourceItemRepository (deduplicación 3 capas con external_message_id, SHA-256 y substring OCR sobre image/document/telegram_image/telegram_document escapando wildcards LIKE, además de lookup de media_group_id) y actualizar el LEFT JOIN de SqlFinancialEntryRepository para hidratar source_type y sender reales en SourceReference.",
+      "layer": "infrastructure",
+      "status": "pending",
+      "owner_agent": "",
+      "dependencies": [
+        "task-001",
+        "task-002"
+      ],
+      "acceptance_criteria": [
+        "SqlHouseholdRepository.save() persiste roles reales en household_members y hace upsert atómico en messaging_channels; get_by_id(), get_by_messaging_chat(provider, external_chat_id) y get_by_pairing_code_hash(provider, pairing_code_hash) reconstruyen Household completo en SQLite y PostgreSQL.",
+        "SqlMessagingSyncCursorRepository implementa get_last_update_id y save_last_update_id de forma idempotente en SQLite y PostgreSQL.",
+        "SqlImportBatchRepository.get_by_filename(household_id, source_type, original_filename) permite localizar el ImportBatch diario idempotente filtrado por household_id.",
+        "SqlSourceItemRepository implementa find_by_external_message_id y find_recent_caption_by_media_group filtrados por household_id, y corrige find_by_extracted_substring para cubrir ('image', 'document', 'telegram_image', 'telegram_document') escapando '%' y '_' en LIKE/ILIKE.",
+        "SqlFinancialEntryRepository hidrata source_type y sender en SourceReference desde el LEFT JOIN source_items sin adivinar por storage_path."
+      ],
+      "verification": [
+        "backend\\.venv\\Scripts\\python.exe -m pytest backend/tests/integration/test_messaging_repositories.py backend/tests/integration/ -q"
+      ],
+      "files_modified": [],
+      "evidence": [],
+      "notes": "",
+      "updated_at": "2026-12-28T21:35:00-05:00"
+    },
+    {
+      "id": "task-004",
+      "title": "Crear puertos Hexagonales (MessagingGatewayPort, FinancialExtractor), TelegramBotApiAdapter, MockMessagingGateway y filtro de privacidad en logs",
+      "description": "Restaurar la pureza Hexagonal moviendo FinancialExtractor a backend/app/application/ports/financial_extractor.py [MEDIO-01]; definir MessagingGatewayPort y DTOs agnósticos en backend/app/application/ports/messaging_gateway.py; implementar TelegramBotApiAdapter contra Telegram Bot API Oficial vía httpx (Long Polling timeout=30, allowed_updates=['message'], photo[-1] y document, descarga streaming <= 10 MB con validación de magic bytes reales JPEG/PNG/WEBP/PDF, migrate_to_chat_id, envío de confirmación única) junto con MockMessagingGateway determinístico y SecretRedactingLogFilter + silencio de logs INFO de httpx/httpcore.",
+      "layer": "infrastructure",
+      "status": "pending",
+      "owner_agent": "",
+      "dependencies": [
+        "task-002"
+      ],
+      "acceptance_criteria": [
+        "FinancialExtractor reside en backend/app/application/ports/financial_extractor.py y los casos de uso no importan desde infrastructure/ai/.",
+        "MessagingGatewayPort define get_updates, download_file y send_message usando DTOs agnósticos sin tipos internos de Telegram.",
+        "TelegramBotApiAdapter consulta exclusivamente allowed_updates=['message'], selecciona photo[-1] en fotos comprimidas, limita descargas en streaming a <= 10 MB, valida magic bytes reales independientemente del MIME y detecta migrate_to_chat_id y multimedia no soportada.",
+        "MockMessagingGateway soporta inyección determinística de updates, archivos y registro de mensajes enviados para pruebas.",
+        "SecretRedactingLogFilter redacta patrones 'bot<id>:<token>' y 'Bearer <jwt>' globalmente, y los loggers httpx/httpcore se fijan en WARNING."
+      ],
+      "verification": [
+        "backend\\.venv\\Scripts\\python.exe -m pytest backend/tests/unit/test_telegram_bot_api_adapter.py backend/tests/unit/ -q"
+      ],
+      "files_modified": [],
+      "evidence": [],
+      "notes": "",
+      "updated_at": "2026-12-28T21:35:00-05:00"
+    },
+    {
+      "id": "task-005",
+      "title": "Endurecer extracción financiera IA, embeddings con reintentos, filtro de texto sustantivo (RF-08) y citas RAG en lenguaje natural",
+      "description": "Cerrar ALTO-03, MEDIO-03 y MEDIO-04: eliminar la fecha fija '2026-11-15' en HybridFinancialExtractor, añadir pre-calificación financiera determinística previa al LLM, reforzar prompt con system_instruction y delimitadores <untrusted_source_text> con escape + verificación determinística de grounding del monto, limpiar RECEIPT_INDICATORS en RuleBasedExtractor, añadir reintentos acotados 429/503 en ExternalEmbeddingAdapter, implementar is_substantive_message (RF-08) y mapear citas y mensajes de error de AnswerQuestionUseCase / ai.py a lenguaje natural libre de jerga técnica.",
+      "layer": "application",
+      "status": "pending",
+      "owner_agent": "",
+      "dependencies": [
+        "task-001",
+        "task-004"
+      ],
+      "acceptance_criteria": [
+        "HybridFinancialExtractor nunca usa una fecha fija quemada (usa fecha extraída o date.today()), aplica pre-calificación financiera determinística (0 llamadas LLM en textos sin dígitos o dígitos no financieros como 'a las 5 en calle 80'), usa system_instruction + <untrusted_source_text> escapado y descarta montos alucinados ausentes del texto fuente.",
+        "RuleBasedExtractor excluye términos genéricos ('supermercado', 'droguería') de RECEIPT_INDICATORS para que preguntas de dinero nunca generen candidatos.",
+        "ExternalEmbeddingAdapter aplica reintentos acotados con backoff ante HTTP 429 y 503.",
+        "is_substantive_message descarta saludos triviales cortos, emojis sueltos y multimedia no soportada, y admite texto sustantivo (>= 15 chars alfanuméricos, >= 3 palabras significativas o cifra con contexto) sin disparar extracción financiera cuando no hay movimiento.",
+        "AnswerQuestionUseCase y routers/ai.py no exponen jerga técnica ('(SQL)', 'Gemini', 'API Key', 'whatsapp_text', str(exc)) y muestran origen natural ('Grupo de Telegram', 'Comprobante de Telegram', 'Chat de WhatsApp', 'Comprobante cargado') con occurred_at y sender."
+      ],
+      "verification": [
+        "backend\\.venv\\Scripts\\python.exe -m pytest backend/tests/unit/test_hybrid_extractor_hardening.py backend/tests/unit/test_substantive_filter.py backend/tests/unit/ -q"
+      ],
+      "files_modified": [],
+      "evidence": [],
+      "notes": "",
+      "updated_at": "2026-12-28T21:35:00-05:00"
+    },
+    {
+      "id": "task-006",
+      "title": "Implementar casos de uso de gestión y captura pasiva de Telegram (ManageTelegramChannelUseCase y ProcessTelegramUpdateUseCase)",
+      "description": "Implementar ManageTelegramChannelUseCase (estado, generación de código Base32 6 chars FAM-XXXXXX almacenado como hash SHA-256 con TTL 10 min, pausar, reanudar y desvincular validando rol ADMIN) y ProcessTelegramUpdateUseCase (vinculación por /vincular solo en group/supergroup con rate-limit 5/10min, confirmación única breve en éxito y silencio absoluto en fallos o doble vinculación; captura pasiva de texto, fotos, álbumes media_group_id con caché acotada + fallback BD, documentos imagen/PDF con caption unificado; deduplicación 3 capas DRY con ImportReceiptUseCase; sugerencia de cuenta vía Household.match_account_from_text; ImportBatch diario idempotente; indexación RAG selectiva; migrate_to_chat_id atómico) y GetMovementEvidenceUrlUseCase.",
+      "layer": "application",
+      "status": "pending",
+      "owner_agent": "",
+      "dependencies": [
+        "task-003",
+        "task-004",
+        "task-005"
+      ],
+      "acceptance_criteria": [
+        "ManageTelegramChannelUseCase permite consultar estado a cualquier miembro del hogar (con can_manage según rol) y restringe generate_pairing_code, pause, resume y unlink exclusivamente a HouseholdRole.ADMIN.",
+        "ProcessTelegramUpdateUseCase procesa /vincular solo en chats group/supergroup, aplica rate-limit (5 intentos fallidos / 10 min por chat_id), envía exactamente 1 confirmación breve al vincular y guarda silencio absoluto ante códigos inválidos/expirados/usados, doble vinculación o mensajes ordinarios.",
+        "Mensajes de grupos no vinculados o en estado paused se descartan en memoria sin BD, sin Storage y sin IA.",
+        "Comprobantes (foto, álbum media_group_id, documento imagen/PDF) combinan [texto OCR/PDF + caption] en un único SourceItem, soportan fotos no bancarias con caption financiero, ejecutan deduplicación 3 capas (external_message_id, SHA-256 y Comprobante No./CUS DRY), pre-asignan cuenta vía Household.match_account_from_text y crean candidatos exclusivamente en estado Pending.",
+        "migrate_to_chat_id actualiza atómicamente el chat_id del canal dentro de Household.",
+        "GetMovementEvidenceUrlUseCase valida membresía del hogar, pertenencia del entry_id al household_id y prefijo '{household_id}/' antes de emitir URL firmada (<= 300s)."
+      ],
+      "verification": [
+        "backend\\.venv\\Scripts\\python.exe -m pytest backend/tests/unit/test_manage_telegram_channel_use_case.py backend/tests/unit/test_process_telegram_update_use_case.py backend/tests/unit/ -q"
+      ],
+      "files_modified": [],
+      "evidence": [],
+      "notes": "",
+      "updated_at": "2026-12-28T21:35:00-05:00"
+    },
+    {
+      "id": "task-007",
+      "title": "Implementar TelegramPollingWorker (lifespan + advisory lock), endpoints REST de Telegram/evidence-url y composición en bootstrap.py",
+      "description": "Implementar TelegramPollingWorker con ciclo lifespan en main.py, exclusión mutua pg_try_advisory_lock en PostgreSQL (y lock de proceso en SQLite), pre-scan de media_group_id por lote, separación estricta entre errores transitorios (sin avanzar cursor + backoff con jitter) y poison pills permanentes (log WARNING seguro + avanzar update_id + 1), y cero consultas BD en ciclos vacíos; exponer routers /api/households/{household_id}/channels/telegram/*, GET /api/households/{household_id}/movements/{entry_id}/evidence-url (Cache-Control: no-store), endpoint local HMAC solo en development/test, actualizar HouseholdResponse (current_user_role) y FinancialEntryResponse (source_type, sender, has_evidence_file) y cablear todo en bootstrap.py.",
+      "layer": "api",
+      "status": "pending",
+      "owner_agent": "",
+      "dependencies": [
+        "task-006"
+      ],
+      "acceptance_criteria": [
+        "TelegramPollingWorker arranca y se detiene limpiamente en el lifespan de FastAPI cuando TELEGRAM_POLLING_ENABLED=true y TELEGRAM_BOT_TOKEN está configurado, adquiriendo pg_try_advisory_lock en PostgreSQL.",
+        "Errores transitorios no avanzan last_update_id y aplican backoff con jitter; errores permanentes/poison pills registran advertencia segura y avanzan last_update_id + 1.",
+        "Endpoints GET /channels/telegram, POST /channels/telegram/pairing-code, POST /channels/telegram/pause, POST /channels/telegram/resume y DELETE /channels/telegram cumplen los DTOs, códigos HTTP (200/201/400/401/403/404/409) y nunca reexponen códigos/hashes en GET.",
+        "GET /api/households/{household_id}/movements/{entry_id}/evidence-url retorna URL temporal (<= 300s), mime_type, file_name y header Cache-Control: no-store.",
+        "HouseholdResponse incluye current_user_role; FinancialEntryResponse expone source_type real, sender y has_evidence_file.",
+        "bootstrap.py ensambla explícitamente todos los adaptadores y conserva MockMessagingGateway cuando force_mock_ai=True o sin token."
+      ],
+      "verification": [
+        "backend\\.venv\\Scripts\\python.exe -m pytest backend/tests/integration/test_telegram_channels_api.py backend/tests/integration/ -q"
+      ],
+      "files_modified": [],
+      "evidence": [],
+      "notes": "",
+      "updated_at": "2026-12-28T21:35:00-05:00"
+    },
+    {
+      "id": "task-008",
+      "title": "Construir interfaz web sin jerga técnica: TelegramChannelCard en ImportView y visor de comprobantes en ReviewView",
+      "description": "Actualizar web/lib/api.ts con los nuevos contratos y tipos de Telegram, roles y evidence-url; crear web/features/imports/TelegramChannelCard.tsx integrada en ImportView.tsx (botón 'Conectar Grupo de Telegram', guía visual de 3 pasos con comando copiable '/vincular FAM-XXXXXX' y contador de 10 minutos, estados naturales 'Escuchando mensajes e imágenes' / 'Pausado' / 'Desconectado', nombre del grupo, acciones Pausar/Reanudar/Desvincular con confirmación solo si can_manage=true, estados loading/empty/error); actualizar ReviewView.tsx para mostrar origen natural ('Grupo de Telegram' / 'Comprobante de Telegram'), remitente y modal visor privado temporal del comprobante (imagen y PDF) consumiendo evidence-url.",
+      "layer": "frontend",
+      "status": "pending",
+      "owner_agent": "",
+      "dependencies": [
+        "task-007"
+      ],
+      "acceptance_criteria": [
+        "web/lib/api.ts tipa explícitamente TelegramChannelStatusResponse, TelegramPairingCodeResponse, EvidenceUrlResponse, current_user_role, source_type ampliado, sender y has_evidence_file sin exponer secretos en NEXT_PUBLIC_*.",
+        "ImportView.tsx muestra TelegramChannelCard con guía en 3 pasos, estados en lenguaje natural y controles administrativos habilitados únicamente cuando can_manage=true (miembros estándar ven estado en modo consulta).",
+        "ReviewView.tsx muestra etiquetas de origen natural ('Grupo de Telegram', 'Comprobante de Telegram', 'Chat de WhatsApp', 'Comprobante cargado'), remitente cuando aplique y botón 'Ver comprobante' que abre vista previa temporal (imagen o PDF) vía evidence-url.",
+        "La interfaz visible al usuario final tiene 0 ocurrencias de jerga técnica prohibida (RAG, SQL, MVP, OCR, LLM, Tesseract, vectores, whatsapp_text, polling, webhook, SHA-256, offset, bot token).",
+        "npm run typecheck y npm run build ejecutan sin errores ni warnings bloqueantes."
+      ],
+      "verification": [
+        "npm run typecheck --prefix web",
+        "npm run build --prefix web"
+      ],
+      "files_modified": [],
+      "evidence": [],
+      "notes": "",
+      "updated_at": "2026-12-28T21:35:00-05:00"
+    },
+    {
+      "id": "task-009",
+      "title": "Ejecutar pruebas de integración y E2E sobre SQLite y Supabase Local (Docker PostgreSQL + Storage + RAG + recuperación 24h)",
+      "description": "Ampliar la suite de integración y E2E para validar el flujo completo punta a punta tanto en SQLite como contra Supabase Local (Docker): aplicación idempotente de 20261229000001_telegram_group_sync.sql, vinculación en 3 pasos, captura pasiva de texto, comprobante bancario con caption, foto no bancaria con caption financiero, álbum de múltiples fotos y PDF, almacenamiento real en Supabase Storage con URL firmada, indexación y consulta híbrida en pgvector/FTS con citas naturales, aprobación humana con cuenta activa, recuperación automática tras apagado (cursor persistido hasta 24h) y convivencia sin regresiones con la importación manual de WhatsApp .txt y comprobantes.",
+      "layer": "testing",
+      "status": "pending",
+      "owner_agent": "",
+      "dependencies": [
+        "task-007"
+      ],
+      "acceptance_criteria": [
+        "Flujo E2E completo verificado: vincular grupo -> capturar texto/foto/álbum/PDF -> sugerencia de cuenta Household -> obtener evidence-url -> aprobar movimiento -> reflejo en reportes oficiales solo tras Approved -> consulta híbrida con citas naturales.",
+        "Recuperación tras reinicio simulada con cursor persistido en messaging_sync_cursors procesa eventos retenidos en orden cronológico sin duplicados.",
+        "Pruebas sobre Supabase Local validan PostgreSQL psycopg v3, migración 20261229000001, SupabaseStorageAdapter (JPEG/WEBP/PDF) y RAG nativo (match_document_chunks y text_search_document_chunks).",
+        "Importación manual de WhatsApp .txt y carga manual de comprobantes (incluyendo PDF) pasan sin regresiones."
+      ],
+      "verification": [
+        "backend\\.venv\\Scripts\\python.exe -m pytest backend/tests/e2e/test_telegram_group_sync_e2e.py backend/tests/integration/test_supabase_local_integration.py -q"
+      ],
+      "files_modified": [],
+      "evidence": [],
+      "notes": "",
+      "updated_at": "2026-12-28T21:35:00-05:00"
+    },
+    {
+      "id": "task-010",
+      "title": "Implementar y ejecutar los 10 bloques obligatorios de pruebas de seguridad y casos negativos",
+      "description": "Crear y ejecutar la suite exhaustiva de seguridad y pruebas negativas en backend/tests/security/test_telegram_security.py cubriendo los 10 bloques críticos: (1) RBAC 403 miembro vs admin, (2) JWT bypass y modo production, (3) RLS real anti-escalación en household_members y messaging_channels sobre PostgreSQL, (4) cross-tenant y doble vinculación silenciosa, (5) pairing brute-force/rate-limit/expiración/single-use/chat privado, (6) IDOR y path traversal en evidence-url y LocalStorageAdapter, (7) 0 llamadas LLM y prompt injection/grounding, (8) deduplicación 3 capas manual↔Telegram intra-hogar sin bloquear otro hogar, (9) resiliencia de poller/álbumes con reinicio/PDF corrupto/>10 MB/magic bytes inválidos/migrate_to_chat_id/poison-pill vs fallo transitorio y (10) privacidad y redacción de secretos y chats en logs.",
+      "layer": "security",
+      "status": "pending",
+      "owner_agent": "",
+      "dependencies": [
+        "task-007",
+        "task-009"
+      ],
+      "acceptance_criteria": [
+        "Los 10 bloques de pruebas negativas y de seguridad pasan al 100% sin omisiones silenciosas.",
+        "Prueba RLS real en PostgreSQL demuestra que un usuario autenticado externo no puede auto-insertarse en household_members ni promoverse a admin ni leer/modificar messaging_channels ajenos.",
+        "Se comprueba con spy/mock que mensajes sin dígitos, dígitos no financieros, preguntas, saludos y multimedia no soportada producen exactamente 0 invocaciones a LLMProvider.",
+        "Se comprueba mediante caplog que ningún log contiene TELEGRAM_BOT_TOKEN, Bearer JWT, cuerpo de mensajes de Telegram ni texto OCR/PDF."
+      ],
+      "verification": [
+        "backend\\.venv\\Scripts\\python.exe -m pytest backend/tests/security/test_telegram_security.py -q",
+        "backend\\.venv\\Scripts\\python.exe -m pytest backend/tests/ -q"
+      ],
+      "files_modified": [],
+      "evidence": [],
+      "notes": "",
+      "updated_at": "2026-12-28T21:35:00-05:00"
+    },
+    {
+      "id": "task-011",
+      "title": "Sincronizar documentación obligatoria (ADR, AGENTS.md, README.md, specs maestros, contratos y local_deploy.md)",
+      "description": "Cumplir AGENTS.md §13 y el hook docs-sync-check: redactar un ADR en docs/adr/ justificando Telegram Bot API Oficial (Long Polling, $0 USD/mes, @BotFather /setprivacy -> Disable) y pypdf pure Python; actualizar AGENTS.md, README.md, docs/specs/functional.md (incluyendo actualización explícita de §4.2 habilitando lectura pasiva de grupo autorizado de Telegram), docs/ddd-definition/domain-model.md (HouseholdRole, MessagingChannel, ImportBatch.record_streamed_item, SourceType), docs/specs/technical.md, docs/specs/contracts.md (todos los endpoints/DTOs nuevos y modificados), docs/local/local_deploy.md (pasos Supabase Local + configuración @BotFather) y .env.example.",
+      "layer": "documentation",
+      "status": "pending",
+      "owner_agent": "",
+      "dependencies": [
+        "task-008",
+        "task-009",
+        "task-010"
+      ],
+      "acceptance_criteria": [
+        "Existe ADR en docs/adr/ documentando Telegram Bot API Long Polling ($0 USD/mes) y la incorporación de pypdf.",
+        "docs/specs/functional.md §4.2 refleja explícitamente el alcance actualizado de Telegram pasivo manteniendo fuera de alcance WhatsApp directo, chatbot en Telegram y aprobación automática.",
+        "docs/ddd-definition/domain-model.md, docs/specs/technical.md, docs/specs/contracts.md, AGENTS.md, README.md, docs/local/local_deploy.md y .env.example están sincronizados sin discrepancias con la implementación.",
+        "La validación local de docs-sync-check y el conjunto completo de pruebas backend + frontend pasan en verde."
+      ],
+      "verification": [
+        "backend\\.venv\\Scripts\\python.exe -m pytest backend/tests/ -q",
+        "npm run typecheck --prefix web",
+        "npm run build --prefix web"
+      ],
+      "files_modified": [],
+      "evidence": [],
+      "notes": "",
+      "updated_at": "2026-12-28T21:35:00-05:00"
+    }
+  ]
+}
