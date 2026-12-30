@@ -82,6 +82,12 @@ Tesseract, Supabase ni pgvector.
     activa del hogar (`account_id`), cuya creación y validación ocurren
     exclusivamente a través del Aggregate Root `Household` (sin
     repositorios ni mutaciones externas directas sobre `Account`).
+-   Todo canal pasivo de mensajería (`MessagingChannel`) pertenece y se
+    gestiona exclusivamente a través del Aggregate Root `Household` (sin
+    `MessagingChannelRepository`), mantiene `read_only = True` inmutable,
+    exige rol `HouseholdRole.ADMIN` (`AdminRoleRequiredException` -> `403`)
+    para administración y protege la invariante de al menos un `ADMIN`
+    activo en el hogar.
 -   Mensajes futuros, preguntas y menciones hipotéticas no se convierten
     en gastos realizados.
 -   El LLM no aprueba movimientos ni escribe directamente en
@@ -220,7 +226,9 @@ Una tarea o ajuste solo puede declararse completed si:
 | `backend/app/application/**` o `web/features/**` | `docs/specs/functional.md` |
 | `backend/app/api/**` o `web/lib/**` | `docs/specs/contracts.md` |
 | `backend/app/infrastructure/**`, `backend/app/bootstrap.py` o `supabase/migrations/**` | `docs/specs/technical.md` |
-| Reglas operativas nuevas o lecciones aprendidas | `AGENTS.md` |
+| Reglas operativas nuevas, lecciones aprendidas o flujos de agentes | `AGENTS.md` |
+| Cambios en arquitectura visible, instalación, comandos o capacidades | `README.md` |
+| Todo ajuste funcional/técnico que afecte agentes o contratos | `AGENTS.md`, `README.md` y `docs/specs/contracts.md` |
 
 - migraciones y `TASK.json` están actualizados con evidencia suficiente;
 - no introduce secretos ni datos sensibles.
@@ -247,9 +255,15 @@ derivadas de incidentes y validaciones reales en el proyecto:
 -   Extraer la fecha real escrita en el comprobante (`21 nov 2026`,
     `DD/MM/YYYY`, `YYYY-MM-DD`); si no existe, usar la fecha actual,
     nunca una fecha fija quemada en código.
--   Usar límites de palabra (`\b`) en palabras cortas de categorización
-    para evitar falsos positivos por subcadenas (ej. `"exitoso"` o
-    `"exitosa"` no debe activar `"exito"`/Alimentación).
+-   Usar límites de palabra (`\b`) en palabras cortas de categorización,
+    detección de preguntas (`costo`/`costó`) y enrutamiento de consultas
+    (`chat`, `grupo`, `telegram`) para evitar falsos positivos por
+    subcadenas (ej. `"exitoso"`, `"costoso"`, `"gasolina"`, `"aguacates"`,
+    `"chatarrería"`).
+-   Rechazar placeholders multimedia de forma incondicional (incluso si
+    aparecen dígitos junto a ellos) y verificar grounding numérico por
+    rangos de caracteres sin solapamiento para que montos con separador de
+    miles (`$45.000`, `1.500`) nunca validen sub-fragmentos (`45`, `1`).
 -   Mantener soporte y extracción de destinatario real para comprobantes
     colombianos: **Transferencias Bre-B Bancolombia**, **Transferencias
     Bancolombia** y **Pagos PSE Bancolombia**.
@@ -266,12 +280,31 @@ derivadas de incidentes y validaciones reales en el proyecto:
     número único de comprobante (`Comprobante No.` / `CUS`) devolviendo
     HTTP `409 Conflict`; chats de WhatsApp omiten mensajes ya importados
     por `content_hash`.
+-   La integración con Supabase Local usa `psycopg` v3 cuando
+    `DATABASE_URL` inicia con `postgresql://` o `postgres://`, ejecuta
+    RAG nativo vía `match_document_chunks(...)` (`VECTOR(1536)`) y
+    `text_search_document_chunks(...)` (`fts_spanish` con índice `GIN`),
+    activa `SupabaseStorageAdapter` real contra el bucket privado
+    `family-finance-files` (incluyendo `image/webp`) cuando `SUPABASE_URL`
+    y `SUPABASE_SERVICE_ROLE_KEY` están configurados, y valida
+    `Authorization: Bearer <jwt>` con `SUPABASE_JWT_SECRET` (`PyJWT`)
+    normalizando `X-User-Id` no-UUID mediante
+    `uuid.uuid5(uuid.NAMESPACE_DNS, user_id)` en modo PostgreSQL.
+-   `GET /ready` debe probar la conexión real (`SELECT 1`) y reportar el
+    motor (`postgresql` o `sqlite`) sin exponer credenciales ni
+    `DATABASE_URL`.
 
 ### Sincronización obligatoria de documentación (Imperativo)
 -   Ningún commit o ajuste de código se considera terminado si no
-    actualiza en el mismo commit la especificación correspondiente
-    (`docs/specs/functional.md`, `docs/ddd-definition/domain-model.md`,
-    `docs/specs/contracts.md`, `docs/specs/technical.md` y/o `AGENTS.md`).
+    actualiza en el mismo commit los archivos obligatorios para agentes
+    (`AGENTS.md`, `README.md`, `docs/specs/contracts.md`) y la
+    especificación correspondiente (`docs/specs/functional.md`,
+    `docs/ddd-definition/domain-model.md`, `docs/specs/technical.md`).
+-   Las iteraciones de nuevas features se gestionan con la skill del
+    proyecto en `.agents/skills/feature-specs/` y sus comandos
+    `/feature.start`, `/feature.functional`, `/feature.technical`,
+    `/feature.build`, `/feature.review` y `/feature.finish` sobre
+    `docs/specs/wip/<feature-slug>/` y `docs/specs/features/<feature-slug>/`.
 -   Activar el hook local en cada clon del repo con:
     `git config core.hooksPath .githooks`.
 
@@ -289,8 +322,51 @@ derivadas de incidentes y validaciones reales en el proyecto:
     dimensiones), con reintentos acotados ante `429`/`503` y mapeo
     explícito a códigos HTTP en la API (`429`, `401`, `504`, `502`).
 
+### Integración pasiva de Telegram, PDF y Seguridad endurecida
+-   **Telegram Bot API Long Polling ($0/mes, solo lectura):** los puertos
+    se segregan por ISP (`MessagingUpdateSourcePort` para el worker y
+    `MessagingOutboundPort` para casos de uso). El poller coordina
+    exclusión mutua mediante `Database.try_advisory_lock()`, persiste
+    `last_update_id = update.update_id` (sin `+ 1`; el `+ 1` se aplica
+    exclusivamente en el `offset` de `getUpdates`), clasifica errores en 3
+    categorías (`transitorios` -> backoff sin avanzar cursor; `configuración`
+    como 401/dimensión vectorial -> no transitorios, preservan cursor y
+    detienen el bucle tras `max_config_failures` sin congelar infinitamente;
+    `poison/validación por ítem` -> marcan `SourceItem` `FAILED` + warning
+    en lote diario y avanzan cursor) y solo envía una única confirmación
+    breve al completar `/vincular <código>` en chats `group`/`supergroup`.
+-   **Atomicidad, reintentos y deduplicación 3 capas sin huérfanos:**
+    `SourceItem` persiste en `PENDING` y solo transita a `PROCESSED` cuando
+    extracción e indexación terminan completas (`ExtractAndIndexSourceService`
+    ejecuta extracción y embeddings antes de escribir en BD, con upsert
+    idempotente por `source_item_id` y `chunk.id` determinístico `uuid5`).
+    La Capa 1 de Telegram (`external_message_id`) y la carga manual de
+    comprobantes (`ImportBatch.reset_for_retry()`) son reanudables cuando
+    un intento previo quedó `FAILED`, evitando perder mensajes o bloquear
+    reintentos con `409` falsos. El OCR/PDF se ejecuta con `asyncio.to_thread`
+    sin bloquear el event loop y almacena extensiones canónicas según magic
+    bytes.
+-   **Pureza Hexagonal y DRY:** `FinancialExtractor` y `ai_exceptions.py`
+    viven en `application/ports/`, `DocumentChunker` y
+    `ExtractAndIndexSourceService` viven en `application/services/` (cero
+    imports de `infrastructure/` en `application/`).
+    `GetMovementEvidenceUrlUseCase` decide entre URL firmada y
+    `/evidence-file` consultando `file_storage.supports_direct_signed_urls`
+    (deshabilitando `/evidence-file` cuando hay URLs firmadas directas y
+    enviando `X-Content-Type-Options: nosniff` en modo local).
+-   **Seguridad Auth/RLS/Logs/IA:** `X-User-Id` y `"user-default"` quedan
+    restringidos a `APP_ENV in ("development", "test")`; nunca se aceptan
+    tokens `Bearer` sin firma; CORS usa `CORS_ALLOWED_ORIGINS` explícito;
+    RLS de `household_members` usa `is_household_admin()` y
+    `household_has_any_members()` (`SECURITY DEFINER`) para evitar puntos
+    ciegos de visibilidad RLS; `httpx`/`httpcore` operan en `WARNING` con
+    `SecretRedactingLogFilter` global; `HybridFinancialExtractor` aplica
+    pre-calificación financiera determinística, `system_instruction` +
+    `<untrusted_source_text>` escapado y grounding de montos.
+
 ### UX en Frontend (`web/`)
 -   No exponer jerga técnica de arquitectura (`RAG`, `SQL`, `MVP`, `OCR`,
-    `LLM`, `Tesseract`, `vectores`, `whatsapp_text`) en la interfaz
-    visible al usuario final; utilizar siempre lenguaje claro, natural y
-    orientado a la gestión del hogar.
+    `LLM`, `Tesseract`, `vectores`, `whatsapp_text`, `polling`, `webhook`,
+    `SHA-256`, `offset`, `bot token`) en la interfaz visible al usuario
+    final; utilizar siempre lenguaje claro, natural y orientado a la
+    gestión del hogar.

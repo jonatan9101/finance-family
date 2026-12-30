@@ -29,6 +29,8 @@ class SourceItem:
     line_number: Optional[int] = None
     is_system_message: bool = False
     attachment_name: Optional[str] = None
+    external_message_id: Optional[str] = None
+    media_group_id: Optional[str] = None
     created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
     def __post_init__(self) -> None:

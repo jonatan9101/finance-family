@@ -2,19 +2,23 @@ from dataclasses import dataclass, field
 from typing import List, Optional
 from backend.app.application.ports.conversation_parser import ConversationParser
 from backend.app.application.ports.embedding_provider import EmbeddingProvider
+from backend.app.application.ports.financial_extractor import FinancialExtractor
 from backend.app.application.ports.repositories.financial_entry_repository import FinancialEntryRepository
 from backend.app.application.ports.repositories.household_repository import HouseholdRepository
 from backend.app.application.ports.repositories.import_batch_repository import ImportBatchRepository
 from backend.app.application.ports.repositories.source_item_repository import SourceItemRepository
 from backend.app.application.ports.vector_repository import VectorRepository
+from backend.app.application.services.document_chunker import DocumentChunker
+from backend.app.application.services.extract_and_index_source_service import (
+    ExtractAndIndexSourceService,
+)
 from backend.app.application.use_cases.exceptions import (
     HouseholdNotFoundException,
     UnauthorizedHouseholdAccessException,
+    sanitize_import_error_summary,
 )
 from backend.app.domain.import_batch.import_batch import ImportBatch
-from backend.app.domain.shared.enums import ImportStatus, SourceType
-from backend.app.infrastructure.ai.extraction.hybrid_extractor import HybridFinancialExtractor
-from backend.app.infrastructure.ai.knowledge.document_chunker import DocumentChunker
+from backend.app.domain.shared.enums import ImportStatus, ProcessingStatus, SourceType
 
 
 @dataclass(frozen=True)
@@ -44,10 +48,11 @@ class ImportWhatsAppUseCase:
         source_item_repo: SourceItemRepository,
         financial_entry_repo: FinancialEntryRepository,
         parser: ConversationParser,
-        extractor: HybridFinancialExtractor,
+        extractor: FinancialExtractor,
         chunker: DocumentChunker,
         vector_repo: VectorRepository,
         embedding_provider: EmbeddingProvider,
+        extract_and_index_service: Optional[ExtractAndIndexSourceService] = None,
     ) -> None:
         self.household_repo = household_repo
         self.batch_repo = batch_repo
@@ -58,6 +63,13 @@ class ImportWhatsAppUseCase:
         self.chunker = chunker
         self.vector_repo = vector_repo
         self.embedding_provider = embedding_provider
+        self.extract_and_index_service = extract_and_index_service or ExtractAndIndexSourceService(
+            financial_entry_repo=financial_entry_repo,
+            extractor=extractor,
+            chunker=chunker,
+            vector_repo=vector_repo,
+            embedding_provider=embedding_provider,
+        )
 
     async def execute(self, request: ImportWhatsAppRequest) -> ImportWhatsAppResponse:
         household = self.household_repo.get_by_id(request.household_id)
@@ -77,6 +89,7 @@ class ImportWhatsAppUseCase:
         batch.start_processing()
         self.batch_repo.save(batch)
 
+        persisted_items = []
         try:
             # 2. Parse text
             source_items = self.parser.parse(
@@ -103,9 +116,14 @@ class ImportWhatsAppUseCase:
                 if item.content_hash in seen_hashes:
                     duplicates_skipped += 1
                     continue
-                if self.source_item_repo.find_by_content_hash(request.household_id, item.content_hash):
+                existing_wa = self.source_item_repo.find_by_content_hash(
+                    request.household_id, item.content_hash
+                )
+                if existing_wa is not None and existing_wa.processing_status != ProcessingStatus.FAILED:
                     duplicates_skipped += 1
                     continue
+                if existing_wa is not None:
+                    object.__setattr__(item, "id", existing_wa.id)
                 seen_hashes.add(item.content_hash)
                 new_source_items.append(item)
 
@@ -121,36 +139,19 @@ class ImportWhatsAppUseCase:
                 )
 
             self.source_item_repo.save_all(new_source_items)
+            persisted_items = new_source_items
 
-            # 3. Extract candidates and chunks (only for genuinely new messages)
-            extracted_candidates = []
-            all_chunks = []
+            # 3 & 4. Extract candidates, match accounts, and index RAG via shared service
+            extracted_candidates = await self.extract_and_index_service.process_items(
+                household=household,
+                source_items=new_source_items,
+                run_extraction=True,
+                run_indexing=True,
+            )
 
             for item in new_source_items:
-                candidate = await self.extractor.extract_candidate(item)
-                if candidate:
-                    matched_account = household.match_account_from_text(
-                        item.extracted_text or item.original_text
-                    )
-                    if matched_account and not candidate.account_id:
-                        candidate.account_id = matched_account.id
-                    extracted_candidates.append(candidate)
-                    self.financial_entry_repo.save(candidate)
-
-                chunks = self.chunker.chunk_source_item(item)
-                all_chunks.extend(chunks)
-
-            # 4. Embed & save vector chunks
-            if all_chunks:
-                texts = [c.content for c in all_chunks]
-                embeddings = await self.embedding_provider.embed(texts)
-                self.vector_repo.save_embeddings(
-                    household_id=request.household_id,
-                    chunks=all_chunks,
-                    embeddings=embeddings,
-                    model_name=self.embedding_provider.model_name,
-                    model_version="1",
-                )
+                item.mark_processed()
+            self.source_item_repo.save_all(new_source_items)
 
             batch.mark_completed(
                 total_items=len(source_items),
@@ -170,6 +171,14 @@ class ImportWhatsAppUseCase:
             )
 
         except Exception as e:
-            batch.mark_failed(str(e))
-            self.batch_repo.save(batch)
-            raise e
+            if persisted_items:
+                for item in persisted_items:
+                    item.mark_failed()
+                self.source_item_repo.save_all(persisted_items)
+            if batch.status in (ImportStatus.PENDING, ImportStatus.PROCESSING):
+                try:
+                    batch.mark_failed(sanitize_import_error_summary(e))
+                    self.batch_repo.save(batch)
+                except Exception:
+                    pass
+            raise

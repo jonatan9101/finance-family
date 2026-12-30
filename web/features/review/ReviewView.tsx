@@ -1,7 +1,7 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import { FamilyAccount, FinancialEntry, api } from "@/lib/api";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import { FamilyAccount, FinancialEntry, api, formatSourceTypeLabel } from "@/lib/api";
 
 interface ReviewViewProps {
   householdId: string;
@@ -26,6 +26,97 @@ export default function ReviewView({ householdId, onReviewCompleted }: ReviewVie
   // Discard Modal State
   const [discardEntry, setDiscardEntry] = useState<FinancialEntry | null>(null);
   const [discardReason, setDiscardReason] = useState<string>("");
+
+  // Private Evidence Preview Modal State
+  const [evidenceEntry, setEvidenceEntry] = useState<FinancialEntry | null>(null);
+  const [evidencePreviewUrl, setEvidencePreviewUrl] = useState<string | null>(null);
+  const [evidenceMimeType, setEvidenceMimeType] = useState<string>("");
+  const [evidenceFileName, setEvidenceFileName] = useState<string>("");
+  const [loadingEvidence, setLoadingEvidence] = useState<boolean>(false);
+  const [evidenceError, setEvidenceError] = useState<string | null>(null);
+  const evidenceRequestIdRef = useRef<number>(0);
+  const activeBlobUrlRef = useRef<string | null>(null);
+
+  const revokeActiveBlobUrl = useCallback(() => {
+    if (activeBlobUrlRef.current) {
+      URL.revokeObjectURL(activeBlobUrlRef.current);
+      activeBlobUrlRef.current = null;
+    }
+  }, []);
+
+  const closeEvidenceModal = useCallback(() => {
+    evidenceRequestIdRef.current += 1;
+    revokeActiveBlobUrl();
+    setEvidenceEntry(null);
+    setEvidencePreviewUrl(null);
+    setEvidenceMimeType("");
+    setEvidenceFileName("");
+    setEvidenceError(null);
+    setLoadingEvidence(false);
+  }, [revokeActiveBlobUrl]);
+
+  useEffect(() => {
+    return () => {
+      evidenceRequestIdRef.current += 1;
+      revokeActiveBlobUrl();
+    };
+  }, [revokeActiveBlobUrl]);
+
+  useEffect(() => {
+    if (!evidenceEntry) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        closeEvidenceModal();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [evidenceEntry, closeEvidenceModal]);
+
+  const openEvidenceModal = async (entry: FinancialEntry) => {
+    const requestId = ++evidenceRequestIdRef.current;
+    revokeActiveBlobUrl();
+    setEvidenceEntry(entry);
+    setEvidencePreviewUrl(null);
+    setEvidenceMimeType("");
+    setEvidenceFileName("");
+    setEvidenceError(null);
+    setLoadingEvidence(true);
+
+    try {
+      const info = await api.getMovementEvidenceUrl(householdId, entry.id);
+      if (evidenceRequestIdRef.current !== requestId) {
+        return;
+      }
+      setEvidenceMimeType(info.mime_type);
+      setEvidenceFileName(info.file_name);
+
+      if (info.url.startsWith("http://") || info.url.startsWith("https://")) {
+        setEvidencePreviewUrl(info.url);
+      } else {
+        const blob = await api.fetchAuthenticatedEvidenceBlob(info.url);
+        if (evidenceRequestIdRef.current !== requestId) {
+          return;
+        }
+        const objectUrl = URL.createObjectURL(blob);
+        activeBlobUrlRef.current = objectUrl;
+        setEvidencePreviewUrl(objectUrl);
+      }
+    } catch (err) {
+      if (evidenceRequestIdRef.current !== requestId) {
+        return;
+      }
+      setEvidenceError(
+        err instanceof Error
+          ? err.message
+          : "No pudimos cargar el comprobante en este momento."
+      );
+    } finally {
+      if (evidenceRequestIdRef.current === requestId) {
+        setLoadingEvidence(false);
+      }
+    }
+  };
 
   const loadPending = async () => {
     try {
@@ -149,15 +240,20 @@ export default function ReviewView({ householdId, onReviewCompleted }: ReviewVie
               <div>
                 <div className="flex justify-between items-start gap-3">
                   <div>
-                    <span
-                      className={`inline-block px-2 py-0.5 text-xs font-bold rounded ${
-                        c.movement_type === "income"
-                          ? "bg-emerald-100 text-emerald-800"
-                          : "bg-rose-100 text-rose-800"
-                      }`}
-                    >
-                      {c.movement_type === "income" ? "Ingreso Detectado" : "Gasto Detectado"}
-                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span
+                        className={`inline-block px-2 py-0.5 text-xs font-bold rounded ${
+                          c.movement_type === "income"
+                            ? "bg-emerald-100 text-emerald-800"
+                            : "bg-rose-100 text-rose-800"
+                        }`}
+                      >
+                        {c.movement_type === "income" ? "Ingreso Detectado" : "Gasto Detectado"}
+                      </span>
+                      <span className="inline-block px-2 py-0.5 text-xs font-medium rounded bg-sky-50 text-sky-800 border border-sky-200">
+                        {formatSourceTypeLabel(c.source_type)}
+                      </span>
+                    </div>
                     <h3 className="font-bold text-slate-900 mt-2 text-lg">{c.description}</h3>
                   </div>
                   <p className="text-xl font-extrabold text-slate-900">
@@ -169,6 +265,11 @@ export default function ReviewView({ householdId, onReviewCompleted }: ReviewVie
                   <p>
                     <span className="font-semibold text-slate-700">Fecha:</span> {c.transaction_date}
                   </p>
+                  {c.sender && (
+                    <p>
+                      <span className="font-semibold text-slate-700">Enviado por:</span> {c.sender}
+                    </p>
+                  )}
                   <p>
                     <span className="font-semibold text-slate-700">Categoría sugerida:</span>{" "}
                     <span className="bg-slate-100 text-slate-700 px-2 py-0.5 rounded font-medium">
@@ -196,7 +297,18 @@ export default function ReviewView({ householdId, onReviewCompleted }: ReviewVie
                   </div>
                   {c.evidence_snippet && (
                     <div className="mt-2 p-2.5 bg-slate-50 rounded border border-slate-100 italic text-slate-600">
-                      "{c.evidence_snippet}"
+                      &ldquo;{c.evidence_snippet}&rdquo;
+                    </div>
+                  )}
+                  {c.has_evidence_file && (
+                    <div className="pt-2">
+                      <button
+                        type="button"
+                        onClick={() => openEvidenceModal(c)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-sky-700 bg-sky-50 hover:bg-sky-100 border border-sky-200 rounded-lg transition"
+                      >
+                        Ver comprobante
+                      </button>
                     </div>
                   )}
                 </div>
@@ -315,6 +427,65 @@ export default function ReviewView({ householdId, onReviewCompleted }: ReviewVie
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Evidence Preview Modal */}
+      {evidenceEntry && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="evidence-modal-title"
+          className="fixed inset-0 bg-slate-900/50 backdrop-blur-sm flex items-center justify-center p-4 z-50"
+        >
+          <div className="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-xl border border-slate-200 space-y-4 max-h-[90vh] flex flex-col">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
+              <div>
+                <h3 id="evidence-modal-title" className="text-lg font-bold text-slate-900">
+                  Comprobante original
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {evidenceEntry.description} · {formatSourceTypeLabel(evidenceEntry.source_type)}
+                  {evidenceFileName ? ` · ${evidenceFileName}` : ""}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={closeEvidenceModal}
+                className="px-3 py-1.5 text-xs font-semibold text-slate-600 hover:bg-slate-100 rounded-lg transition"
+              >
+                Cerrar
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-auto min-h-[260px] flex items-center justify-center bg-slate-50 rounded-xl border border-slate-200 p-3">
+              {loadingEvidence ? (
+                <p className="text-sm text-slate-400">Cargando vista previa privada...</p>
+              ) : evidenceError ? (
+                <p className="text-sm text-rose-700 font-medium text-center">{evidenceError}</p>
+              ) : evidencePreviewUrl ? (
+                evidenceMimeType === "application/pdf" ? (
+                  <iframe
+                    src={evidencePreviewUrl}
+                    title={evidenceFileName || "Comprobante PDF"}
+                    className="w-full h-[65vh] rounded-lg border border-slate-200 bg-white"
+                  />
+                ) : (
+                  <img
+                    src={evidencePreviewUrl}
+                    alt={evidenceFileName || "Comprobante"}
+                    className="max-h-[65vh] max-w-full object-contain rounded-lg"
+                  />
+                )
+              ) : (
+                <p className="text-sm text-slate-400">No hay vista previa disponible.</p>
+              )}
+            </div>
+
+            <p className="text-[11px] text-slate-400 text-right">
+              Acceso privado temporal únicamente para integrantes de este hogar.
+            </p>
           </div>
         </div>
       )}

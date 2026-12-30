@@ -1,13 +1,12 @@
-import json
 import re
-from typing import Any, Dict, List
+from typing import List
 import unicodedata
 from backend.app.application.ports.text_retriever import TextRetriever, TextSearchResult
-from backend.app.infrastructure.persistence.database import Database
+from backend.app.infrastructure.persistence.database import Database, is_valid_uuid, to_json_dict, to_str
 
 
 class SqlTextRetriever(TextRetriever):
-    """PostgreSQL FTS compatible Text Retriever with accent normalization and household isolation."""
+    """Dual SQLite & PostgreSQL Spanish FTS Text Retriever with strict household isolation."""
 
     def __init__(self, db: Database) -> None:
         self.db = db
@@ -18,20 +17,23 @@ class SqlTextRetriever(TextRetriever):
         query: str,
         top_k: int = 5,
     ) -> List[TextSearchResult]:
+        if self.db.is_postgres:
+            return self._search_text_postgres(household_id, query, top_k)
+
         clean_query = self._normalize_text(query)
         query_terms = [t for t in clean_query.split() if len(t) > 2]
         if not query_terms:
             return []
 
-        conn = self.db.get_connection()
-        rows = conn.execute(
-            """
-            SELECT id, source_item_id, content, metadata_json
-            FROM document_chunks
-            WHERE household_id = ?;
-            """,
-            (household_id,),
-        ).fetchall()
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, source_item_id, content, metadata_json
+                FROM document_chunks
+                WHERE household_id = ?;
+                """,
+                (household_id,),
+            ).fetchall()
 
         results: List[TextSearchResult] = []
         for row in rows:
@@ -40,16 +42,47 @@ class SqlTextRetriever(TextRetriever):
             if score > 0.0:
                 results.append(
                     TextSearchResult(
-                        chunk_id=row["id"],
-                        source_item_id=row["source_item_id"],
+                        chunk_id=str(row["id"]),
+                        source_item_id=to_str(row["source_item_id"]) or "",
                         content=row["content"],
-                        metadata=json.loads(row["metadata_json"]),
+                        metadata=to_json_dict(row["metadata_json"]),
                         score=round(score, 4),
                     )
                 )
 
         results.sort(key=lambda x: x.score, reverse=True)
         return results[:top_k]
+
+    def _search_text_postgres(
+        self,
+        household_id: str,
+        query: str,
+        top_k: int,
+    ) -> List[TextSearchResult]:
+        if not query or not query.strip():
+            return []
+        if not is_valid_uuid(household_id):
+            return []
+
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, source_item_id, content, metadata, rank
+                FROM public.text_search_document_chunks(%s, %s::int, %s::uuid);
+                """,
+                (query.strip(), int(top_k), household_id),
+            ).fetchall()
+
+        return [
+            TextSearchResult(
+                chunk_id=str(row["id"]),
+                source_item_id=to_str(row["source_item_id"]) or "",
+                content=row["content"],
+                metadata=to_json_dict(row["metadata"]),
+                score=round(float(row["rank"]), 4),
+            )
+            for row in rows
+        ]
 
     def _normalize_text(self, text: str) -> str:
         # Strip accents and lower case for Spanish search matching (e.g. éxito -> exito)

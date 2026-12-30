@@ -31,3 +31,8 @@ class InvalidSourceReferenceException(DomainException):
 class InvariantViolationException(DomainException):
     """Raised when an aggregate invariant is violated."""
     pass
+
+
+class ChannelAlreadyLinkedException(DomainException):
+    """Raised when attempting to pair a messaging channel while one is already active or paused."""
+    pass

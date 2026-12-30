@@ -27,6 +27,12 @@ class FinancialEntryRepository(Protocol):
         """Retrieves a financial entry enforcing household isolation."""
         ...
 
+    def find_by_source_item_id(
+        self, household_id: str, source_item_id: str
+    ) -> Optional[FinancialEntry]:
+        """Finds an existing financial entry linked to source_item_id within the household."""
+        ...
+
     def list_entries(
         self,
         household_id: str,

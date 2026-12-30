@@ -1,35 +1,35 @@
-from datetime import datetime
 from typing import List, Optional
 from backend.app.application.ports.repositories.import_batch_repository import ImportBatchRepository
 from backend.app.domain.import_batch.import_batch import ImportBatch
 from backend.app.domain.shared.enums import ImportStatus, SourceType
-from backend.app.infrastructure.persistence.database import Database
+from backend.app.infrastructure.persistence.database import Database, is_valid_uuid, to_datetime
 
 
 class SqlImportBatchRepository(ImportBatchRepository):
-    """SQL implementation of ImportBatchRepository enforcing household boundaries."""
+    """SQL implementation of ImportBatchRepository enforcing household boundaries (PostgreSQL & SQLite)."""
 
     def __init__(self, db: Database) -> None:
         self.db = db
 
     def save(self, batch: ImportBatch) -> None:
-        conn = self.db.get_connection()
-        with conn:
+        with self.db.connect(write=True) as conn:
             conn.execute(
-                """
-                INSERT INTO import_batches (
-                    id, household_id, source_type, original_filename, status,
-                    total_items, processed_items, error_summary, created_at,
-                    processing_started_at, processing_completed_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(id) DO UPDATE SET
-                    status = excluded.status,
-                    total_items = excluded.total_items,
-                    processed_items = excluded.processed_items,
-                    error_summary = excluded.error_summary,
-                    processing_started_at = excluded.processing_started_at,
-                    processing_completed_at = excluded.processing_completed_at;
-                """,
+                self.db.adapt_query(
+                    """
+                    INSERT INTO import_batches (
+                        id, household_id, source_type, original_filename, status,
+                        total_items, processed_items, error_summary, created_at,
+                        processing_started_at, processing_completed_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(id) DO UPDATE SET
+                        status = excluded.status,
+                        total_items = excluded.total_items,
+                        processed_items = excluded.processed_items,
+                        error_summary = excluded.error_summary,
+                        processing_started_at = excluded.processing_started_at,
+                        processing_completed_at = excluded.processing_completed_at;
+                    """
+                ),
                 (
                     batch.id,
                     batch.household_id,
@@ -46,49 +46,72 @@ class SqlImportBatchRepository(ImportBatchRepository):
             )
 
     def get_by_id(self, household_id: str, batch_id: str) -> Optional[ImportBatch]:
-        conn = self.db.get_connection()
-        row = conn.execute(
-            "SELECT * FROM import_batches WHERE id = ? AND household_id = ?;",
-            (batch_id, household_id),
-        ).fetchone()
+        if self.db.is_postgres and (not is_valid_uuid(household_id) or not is_valid_uuid(batch_id)):
+            return None
+
+        with self.db.connect() as conn:
+            row = conn.execute(
+                self.db.adapt_query(
+                    "SELECT * FROM import_batches WHERE id = ? AND household_id = ?;"
+                ),
+                (batch_id, household_id),
+            ).fetchone()
         if not row:
             return None
 
+        return self._map_row(row)
+
+    def list_by_household(self, household_id: str) -> List[ImportBatch]:
+        if self.db.is_postgres and not is_valid_uuid(household_id):
+            return []
+
+        with self.db.connect() as conn:
+            rows = conn.execute(
+                self.db.adapt_query(
+                    "SELECT * FROM import_batches WHERE household_id = ? ORDER BY created_at DESC;"
+                ),
+                (household_id,),
+            ).fetchall()
+        return [self._map_row(row) for row in rows]
+
+    def get_by_filename(
+        self, household_id: str, source_type: SourceType, original_filename: str
+    ) -> Optional[ImportBatch]:
+        if not original_filename:
+            return None
+        if self.db.is_postgres and not is_valid_uuid(household_id):
+            return None
+
+        with self.db.connect() as conn:
+            row = conn.execute(
+                self.db.adapt_query(
+                    """
+                    SELECT * FROM import_batches
+                    WHERE household_id = ?
+                      AND source_type = ?
+                      AND original_filename = ?
+                    ORDER BY created_at DESC
+                    LIMIT 1;
+                    """
+                ),
+                (household_id, source_type.value, original_filename),
+            ).fetchone()
+        if not row:
+            return None
+        return self._map_row(row)
+
+    @staticmethod
+    def _map_row(row: dict) -> ImportBatch:
         return ImportBatch(
-            id=row["id"],
-            household_id=row["household_id"],
+            id=str(row["id"]),
+            household_id=str(row["household_id"]),
             source_type=SourceType(row["source_type"]),
             original_filename=row["original_filename"],
             status=ImportStatus(row["status"]),
-            total_items=row["total_items"],
-            processed_items=row["processed_items"],
+            total_items=int(row["total_items"]),
+            processed_items=int(row["processed_items"]),
             error_summary=row["error_summary"],
-            created_at=datetime.fromisoformat(row["created_at"]),
-            processing_started_at=datetime.fromisoformat(row["processing_started_at"]) if row["processing_started_at"] else None,
-            processing_completed_at=datetime.fromisoformat(row["processing_completed_at"]) if row["processing_completed_at"] else None,
+            created_at=to_datetime(row["created_at"]),  # type: ignore[arg-type]
+            processing_started_at=to_datetime(row["processing_started_at"]),
+            processing_completed_at=to_datetime(row["processing_completed_at"]),
         )
-
-    def list_by_household(self, household_id: str) -> List[ImportBatch]:
-        conn = self.db.get_connection()
-        rows = conn.execute(
-            "SELECT * FROM import_batches WHERE household_id = ? ORDER BY created_at DESC;",
-            (household_id,),
-        ).fetchall()
-        result: List[ImportBatch] = []
-        for row in rows:
-            result.append(
-                ImportBatch(
-                    id=row["id"],
-                    household_id=row["household_id"],
-                    source_type=SourceType(row["source_type"]),
-                    original_filename=row["original_filename"],
-                    status=ImportStatus(row["status"]),
-                    total_items=row["total_items"],
-                    processed_items=row["processed_items"],
-                    error_summary=row["error_summary"],
-                    created_at=datetime.fromisoformat(row["created_at"]),
-                    processing_started_at=datetime.fromisoformat(row["processing_started_at"]) if row["processing_started_at"] else None,
-                    processing_completed_at=datetime.fromisoformat(row["processing_completed_at"]) if row["processing_completed_at"] else None,
-                )
-            )
-        return result

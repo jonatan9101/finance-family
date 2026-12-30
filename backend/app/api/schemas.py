@@ -12,6 +12,7 @@ class CreateHouseholdRequest(BaseModel):
 
 class AddMemberRequest(BaseModel):
     user_id: str = Field(..., min_length=1)
+    role: Optional[str] = Field(default=None, pattern="^(admin|member)$")
 
 
 class CreateAccountRequest(BaseModel):
@@ -45,6 +46,7 @@ class HouseholdResponse(BaseModel):
     status: str
     default_currency: str
     members: List[str]
+    current_user_role: str = "member"
     accounts: List[AccountResponse] = []
     created_at: str
 
@@ -110,11 +112,40 @@ class FinancialEntryResponse(BaseModel):
     description: str
     review_status: str
     source_type: str
+    sender: Optional[str] = None
+    has_evidence_file: bool = False
     file_name: Optional[str] = None
     evidence_snippet: Optional[str] = None
     approved_by: Optional[str] = None
     reviewed_at: Optional[str] = None
     discard_reason: Optional[str] = None
+
+
+class EvidenceUrlResponse(BaseModel):
+    url: str
+    expires_in_seconds: int
+    mime_type: str
+    file_name: str
+
+
+class TelegramChannelStatusResponse(BaseModel):
+    provider: str
+    status: str
+    status_label: str
+    chat_title: Optional[str] = None
+    linked_at: Optional[str] = None
+    pairing_expires_at: Optional[str] = None
+    bot_username: Optional[str] = None
+    can_manage: bool
+
+
+class TelegramPairingCodeResponse(BaseModel):
+    code: str
+    command: str
+    expires_at: str
+    expires_in_seconds: int
+    bot_username: Optional[str] = None
+    status: str
 
 
 class FinancialSummaryResponse(BaseModel):

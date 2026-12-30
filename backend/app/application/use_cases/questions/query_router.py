@@ -1,6 +1,6 @@
+from enum import Enum
 import json
 import re
-from enum import Enum
 from typing import Optional
 from backend.app.application.ports.llm_provider import LLMProvider
 
@@ -11,10 +11,30 @@ class QueryType(str, Enum):
     HYBRID = "hybrid"
 
 
+_SQL_SIGNAL_RE = re.compile(
+    r"\b("
+    r"cu[aá]nto\s+gastamos|cu[aá]nto\s+se\s+gast[oó]|cu[aá]nto\s+gast[eé]|cu[aá]nto\s+dinero|"
+    r"por\s+categor[ií]a|total|saldo|balance|gastos\s+m[aá]s\s+altos|reporte|"
+    r"ingresos\s+totales|gastos\s+totales|suma\s+de"
+    r")\b",
+    re.IGNORECASE,
+)
+
+_RAG_SIGNAL_RE = re.compile(
+    r"\b("
+    r"qui[eé]n|mencion[oó]|conversaci[oó]n|acord[oó]|acordado|acordamos|"
+    r"grupo|telegram|chat|qu[eé]\s+dijo|qu[eé]\s+se\s+dijo|por\s+qu[eé]|"
+    r"comprobante|foto|recibo|charla"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
 class QueryRouter:
     """Routes queries to SQL, RAG, or HYBRID based on intent.
-    
+
     Invariant: No arbitrary SQL is generated. Intent is classified deterministically
+    (using whole-word boundaries to avoid substring false positives like 'chatarrería')
     or via LLM structured output, mapping exclusively to safe, pre-parameterized
     repository queries.
     """
@@ -23,55 +43,8 @@ class QueryRouter:
         self.llm_provider = llm_provider
 
     async def route(self, question: str) -> QueryType:
-        q_lower = question.lower()
-
-        # Deterministic keyword checks for speed and reliability
-        has_sql_signal = any(
-            k in q_lower
-            for k in [
-                "cuánto gastamos",
-                "cuanto gastamos",
-                "cuánto se gastó",
-                "cuanto se gasto",
-                "cuánto gasté",
-                "cuanto gaste",
-                "cuánto dinero",
-                "cuanto dinero",
-                "por categoría",
-                "por categoria",
-                "total",
-                "saldo",
-                "balance",
-                "gastos más altos",
-                "reporte",
-                "ingresos totales",
-                "gastos totales",
-                "suma de",
-            ]
-        )
-        has_rag_signal = any(
-            k in q_lower
-            for k in [
-                "quién",
-                "quien",
-                "mencionó",
-                "menciono",
-                "conversación",
-                "conversacion",
-                "acordó",
-                "acordo",
-                "acordado",
-                "qué dijo",
-                "que dijo",
-                "qué se dijo",
-                "por qué",
-                "por que",
-                "comprobante",
-                "foto",
-                "recibo",
-                "charla",
-            ]
-        )
+        has_sql_signal = bool(_SQL_SIGNAL_RE.search(question))
+        has_rag_signal = bool(_RAG_SIGNAL_RE.search(question))
 
         if has_sql_signal and has_rag_signal:
             return QueryType.HYBRID
@@ -100,10 +73,9 @@ class QueryRouter:
                 val = data.get("query_type", "rag").lower()
                 if val == "sql":
                     return QueryType.SQL
-                elif val == "hybrid":
+                if val == "hybrid":
                     return QueryType.HYBRID
-                else:
-                    return QueryType.RAG
+                return QueryType.RAG
             except Exception:
                 pass
 

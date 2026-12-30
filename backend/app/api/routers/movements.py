@@ -6,11 +6,17 @@ from backend.app.api.schemas import (
     ApproveMovementRequest,
     CorrectMovementRequest,
     DiscardMovementRequest,
+    EvidenceUrlResponse,
     FinancialEntryResponse,
     FinancialSummaryResponse,
 )
+from backend.app.application.ports.file_storage import (
+    FileNotFoundStorageException,
+    StorageException,
+)
 from backend.app.application.use_cases.exceptions import (
     EntityNotFoundApplicationException,
+    EvidenceNotFoundException,
     FinancialEntryNotFoundException,
     HouseholdNotFoundException,
     UnauthorizedHouseholdAccessException,
@@ -29,6 +35,14 @@ router = APIRouter(prefix="/api/households/{household_id}", tags=["Movements"])
 
 def _map_entry(e, account_names: Optional[Dict[str, str]] = None) -> FinancialEntryResponse:
     acc_name = account_names.get(e.account_id) if (account_names and e.account_id) else None
+    ref = e.source_reference
+    if ref and ref.source_type is not None:
+        source_type_val = ref.source_type.value
+    elif ref and ref.storage_path:
+        source_type_val = "document" if ref.storage_path.lower().endswith(".pdf") else "image"
+    else:
+        source_type_val = "whatsapp_text"
+
     return FinancialEntryResponse(
         id=e.id,
         household_id=e.household_id,
@@ -41,9 +55,11 @@ def _map_entry(e, account_names: Optional[Dict[str, str]] = None) -> FinancialEn
         category=e.category.name,
         description=e.description,
         review_status=e.review_status.value,
-        source_type="image" if (e.source_reference and e.source_reference.storage_path) else "whatsapp_text",
-        file_name=e.source_reference.storage_path if e.source_reference else None,
-        evidence_snippet=e.source_reference.original_text if e.source_reference else None,
+        source_type=source_type_val,
+        sender=ref.sender if ref else None,
+        has_evidence_file=bool(ref and ref.storage_path),
+        file_name=ref.storage_path if ref else None,
+        evidence_snippet=ref.original_text if ref else None,
         approved_by=e.approved_by,
         reviewed_at=e.approved_at.isoformat() if e.approved_at else (e.discarded_at.isoformat() if e.discarded_at else None),
         discard_reason=e.discard_reason,
@@ -161,6 +177,94 @@ async def discard_movement(
         raise HTTPException(status_code=403, detail="No autorizado para modificar movimientos en este hogar")
     except InvariantViolationException as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+@router.get("/movements/{entry_id}/evidence-url", response_model=EvidenceUrlResponse)
+async def get_movement_evidence_url(
+    household_id: str,
+    entry_id: str,
+    response: Response,
+    user_id: str = Depends(get_current_user_id),
+    container: AppContainer = Depends(get_container_dep),
+) -> EvidenceUrlResponse:
+    try:
+        dto = container.get_movement_evidence_url_uc.get_evidence_url(
+            household_id=household_id,
+            entry_id=entry_id,
+            user_id=user_id,
+        )
+        response.headers["Cache-Control"] = "no-store"
+        return EvidenceUrlResponse(
+            url=dto.url,
+            expires_in_seconds=dto.expires_in_seconds,
+            mime_type=dto.mime_type,
+            file_name=dto.file_name,
+        )
+    except (
+        HouseholdNotFoundException,
+        FinancialEntryNotFoundException,
+        EvidenceNotFoundException,
+        EntityNotFoundApplicationException,
+    ) as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except (FileNotFoundStorageException, FileNotFoundError):
+        raise HTTPException(
+            status_code=404,
+            detail="El archivo del comprobante no está disponible.",
+        )
+    except UnauthorizedHouseholdAccessException as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except StorageException:
+        raise HTTPException(
+            status_code=502,
+            detail="No pudimos recuperar el comprobante en este momento. Intenta nuevamente.",
+        )
+
+
+@router.get("/movements/{entry_id}/evidence-file")
+async def get_movement_evidence_file(
+    household_id: str,
+    entry_id: str,
+    user_id: str = Depends(get_current_user_id),
+    container: AppContainer = Depends(get_container_dep),
+) -> Response:
+    try:
+        dto = container.get_movement_evidence_url_uc.get_evidence_file(
+            household_id=household_id,
+            entry_id=entry_id,
+            user_id=user_id,
+        )
+        safe_name = (
+            dto.file_name.replace('"', "").replace("\r", "").replace("\n", "")
+        )
+        return Response(
+            content=dto.content,
+            media_type=dto.mime_type,
+            headers={
+                "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff",
+                "Content-Disposition": f'inline; filename="{safe_name}"',
+            },
+        )
+    except (
+        HouseholdNotFoundException,
+        FinancialEntryNotFoundException,
+        EvidenceNotFoundException,
+        EntityNotFoundApplicationException,
+    ) as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except (FileNotFoundStorageException, FileNotFoundError):
+        raise HTTPException(
+            status_code=404,
+            detail="El archivo del comprobante no está disponible.",
+        )
+    except UnauthorizedHouseholdAccessException as exc:
+        raise HTTPException(status_code=403, detail=str(exc))
+    except StorageException:
+        raise HTTPException(
+            status_code=502,
+            detail="No pudimos recuperar el comprobante en este momento. Intenta nuevamente.",
+        )
 
 
 @router.get("/reports/summary", response_model=FinancialSummaryResponse)

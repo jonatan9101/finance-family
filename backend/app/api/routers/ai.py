@@ -1,23 +1,21 @@
+import logging
 from fastapi import APIRouter, Depends, HTTPException
 from backend.app.api.dependencies import get_container_dep, get_current_user_id
+from backend.app.api.error_handlers import raise_ai_http_exception
 from backend.app.api.schemas import (
     AskQuestionApiRequest,
     AskQuestionApiResponse,
     CitationApiResponse,
 )
+from backend.app.application.ports.ai_exceptions import AIException
 from backend.app.application.use_cases.exceptions import (
     HouseholdNotFoundException,
     UnauthorizedHouseholdAccessException,
 )
 from backend.app.application.use_cases.questions.answer_question_dto import AnswerQuestionRequest
 from backend.app.bootstrap import AppContainer
-from backend.app.infrastructure.ai.exceptions import (
-    LLMAuthenticationException,
-    LLMException,
-    LLMRateLimitException,
-    LLMTimeoutException,
-)
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/households/{household_id}/ai", tags=["AI"])
 
 
@@ -60,14 +58,5 @@ async def ask_question(
         raise HTTPException(status_code=404, detail="Hogar no encontrado")
     except UnauthorizedHouseholdAccessException:
         raise HTTPException(status_code=403, detail="No autorizado para realizar consultas en este hogar")
-    except LLMRateLimitException:
-        raise HTTPException(
-            status_code=429,
-            detail="Límite de cuota o velocidad de Gemini excedido (429). Espera unos segundos o verifica tu cuota en Google AI Studio.",
-        )
-    except LLMAuthenticationException:
-        raise HTTPException(status_code=401, detail="API Key del proveedor LLM inválida o no autorizada.")
-    except LLMTimeoutException:
-        raise HTTPException(status_code=504, detail="Tiempo de espera agotado al consultar el proveedor LLM.")
-    except LLMException as exc:
-        raise HTTPException(status_code=502, detail=f"Error del proveedor LLM: {str(exc)}")
+    except AIException as exc:
+        raise_ai_http_exception(exc, context="consulta")

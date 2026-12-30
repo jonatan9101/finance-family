@@ -1,0 +1,1 @@
+"""Household management use cases."""

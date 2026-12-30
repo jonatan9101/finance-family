@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { ImportBatch, api } from "@/lib/api";
+import { ImportBatch, api, formatSourceTypeLabel } from "@/lib/api";
+import TelegramChannelCard from "@/features/imports/TelegramChannelCard";
 
 interface ImportViewProps {
   householdId: string;
@@ -96,6 +97,9 @@ export default function ImportView({ householdId, onImportSuccess }: ImportViewP
         </div>
       )}
 
+      {/* Passive Telegram Group Connection */}
+      <TelegramChannelCard householdId={householdId} onChannelUpdated={loadBatches} />
+
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         {/* WhatsApp TXT Uploader */}
         <div className="bg-white p-6 rounded-xl border border-slate-200 shadow-sm flex flex-col justify-between">
@@ -136,14 +140,14 @@ export default function ImportView({ householdId, onImportSuccess }: ImportViewP
               <span className="p-2.5 bg-blue-100 text-blue-700 rounded-lg font-bold text-sm">Recibo</span>
               <div>
                 <h3 className="font-bold text-slate-800">Comprobante o Factura</h3>
-                <p className="text-xs text-slate-400">Imágenes JPG, PNG o documentos PDF</p>
+                <p className="text-xs text-slate-400">Imágenes JPG, PNG, WEBP o documentos PDF</p>
               </div>
             </div>
 
             <form onSubmit={handleUploadReceipt} className="mt-5 space-y-4">
               <input
                 type="file"
-                accept="image/jpeg,image/png,image/jpg,application/pdf"
+                accept="image/jpeg,image/png,image/jpg,image/webp,application/pdf"
                 onChange={(e) => setImgFile(e.target.files?.[0] || null)}
                 className="block w-full text-sm text-slate-500 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-sm file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100"
               />
@@ -187,7 +191,7 @@ export default function ImportView({ householdId, onImportSuccess }: ImportViewP
                     <td className="px-4 py-3">{b.created_at.split("T")[0]}</td>
                     <td className="px-4 py-3 font-medium text-slate-800">{b.original_filename}</td>
                     <td className="px-4 py-3">
-                      {b.source_type === "image" ? "Comprobante" : "Chat de WhatsApp"}
+                      {formatSourceTypeLabel(b.source_type)}
                     </td>
                     <td className="px-4 py-3">
                       {b.processed_items} / {b.total_items}

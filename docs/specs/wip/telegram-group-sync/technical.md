@@ -182,7 +182,7 @@ La solución reutiliza el pipeline existente de extracción financiera, detecci�
 | `POST` | `/api/households/{household_id}/channels/telegram/resume` | `200` | — | `TelegramChannelStatusResponse` | `400`, `401`, `403`, `404` |
 | `DELETE` | `/api/households/{household_id}/channels/telegram` | `200` | — | `TelegramChannelStatusResponse` | `400`, `401`, `403`, `404` |
 | `GET` | `/api/households/{household_id}/movements/{entry_id}/evidence-url` | `200` | — | `EvidenceUrlResponse` | `401`, `403`, `404` |
-| `GET` | `/api/households/{household_id}/movements/{entry_id}/evidence-file` *(fallback autenticado solo cuando `LocalStorageAdapter` está activo en dev/test)* | `200` | — | Bytes del comprobante (`Content-Type` validado, `Cache-Control: no-store`) | `401`, `403`, `404` |
+| `GET` | `/api/households/{household_id}/movements/{entry_id}/evidence-file` *(activo solo cuando `file_storage.supports_direct_signed_urls == False` en dev/test; retorna `404` con Storage firmado)* | `200` | — | Bytes del comprobante (`Content-Type` validado, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff`) | `401`, `403`, `404` |
 
 ### 5.2 DTOs Pydantic
 
@@ -223,7 +223,7 @@ La solución reutiliza el pipeline existente de extracción financiera, detecci�
   *(Incluye header HTTP `Cache-Control: no-store`. `mime_type` se deriva determinísticamente en `GetMovementEvidenceUrlUseCase` desde la extensión validada de `storage_path`/`attachment_name` con mapa estricto `{".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp", ".pdf": "application/pdf"}` y fallback `"application/octet-stream"`, evitando añadir columnas redundantes a `source_items`. Cuando `file_storage.supports_direct_signed_urls` es `False` —sin usar `isinstance` en `application/`—, `url` apunta a `/api/households/{household_id}/movements/{entry_id}/evidence-file` y `ReviewView` lo carga vía `fetch` autenticado + `URL.createObjectURL(blob)`.)*
 - **Actualizaciones compatibles hacia atrás en DTOs existentes:**
   - `HouseholdResponse`: añade `current_user_role: "admin" | "member"`.
-  - `AddMemberRequest`: añade `role: "admin" | "member" = "member"` (solo un `admin` puede asignar miembros o rol `admin`).
+  - `AddMemberRequest`: añade `role: Optional["admin" | "member"] = None` (solo un `admin` puede asignar miembros o rol `admin`; cuando `role` se omite sobre un miembro existente, preserva su rol actual sin degradarlo).
   - `FinancialEntryResponse`: amplía `source_type` a `"whatsapp_text" | "image" | "document" | "telegram_text" | "telegram_image" | "telegram_document"` y añade `sender: str | None` y `has_evidence_file: bool`.
 
 ### 5.3 Validaciones y mapeo de errores HTTP
@@ -355,7 +355,8 @@ La solución reutiliza el pipeline existente de extracción financiera, detecci�
     - **Ciclos vacíos:** si `getUpdates` retorna `[]`, no ejecuta ninguna escritura ni consulta adicional en BD.
     - **Enrutamiento explícito del worker:** updates con `migrate_to_chat_id` o comando `/vincular` se enrutan a `HandleTelegramChannelEventUseCase`; mensajes y adjuntos ordinarios se enrutan a `IngestTelegramMessageUseCase`.
     - **Error transitorio** (timeout de red, caída temporal de BD/Storage, `429`/`503` de Telegram o IA agotados): **NO avanza** `last_update_id` y aplica backoff exponencial con jitter (`2s -> 4s -> 8s -> max 60s`).
-    - **Error permanente / poison pill** (payload corrupto, PDF dañado, archivo `> 10 MB`, MIME/magic bytes no soportados): registra `WARNING` estructurado (solo `update_id` y motivo técnico, sin contenido de chat) y **SÍ persiste** `last_update_id = update.update_id` (sin `+ 1`, actualización monótona `GREATEST`), exactamente igual que tras un procesamiento exitoso, de modo que el siguiente ciclo solicite `offset = update.update_id + 1` sin saltarse nunca el siguiente mensaje legítimo.
+    - **Error sistémico de configuración** (`LLMAuthenticationException` por clave inválida o `EmbeddingDimensionMismatchException`): clasificado como no transitorio (`_is_transient_error == False`), **NO avanza** `last_update_id` (preservando todos los mensajes pendientes) y detiene `run_loop` limpiamente tras `max_config_failures` intentos consecutivos con estado degradado observable (`worker.is_degraded`).
+    - **Error permanente por ítem / poison pill** (payload corrupto, PDF dañado, archivo `> 10 MB`, MIME/magic bytes no soportados, `LLMValidationException` determinista): marca el `SourceItem` como `FAILED` con advertencia en el lote diario cuando aplica, registra `WARNING` estructurado (solo `update_id` y motivo técnico, sin contenido de chat) y **SÍ persiste** `last_update_id = update.update_id` (sin `+ 1`, actualización monótona `GREATEST`).
 - **Álbumes de múltiples fotos (`media_group_id`):**
   - Estrategia en dos niveles:
     1. **Pre-scan del lote + caché acotada en memoria** (`OrderedDict`, máx. `200` entradas, TTL `120 s`): recolecta el `caption` de cualquier elemento del mismo `(chat_id, media_group_id)` antes de procesar cada foto del lote.

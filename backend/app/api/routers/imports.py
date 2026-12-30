@@ -1,15 +1,18 @@
 from typing import List
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from backend.app.api.dependencies import get_container_dep, get_current_user_id
+from backend.app.api.error_handlers import raise_ai_http_exception
 from backend.app.api.schemas import (
     ImportBatchResponse,
     ImportReceiptApiResponse,
     ImportWhatsAppApiResponse,
 )
+from backend.app.application.ports.ai_exceptions import AIException
 from backend.app.application.use_cases.exceptions import (
     DuplicateImportApplicationException,
     HouseholdNotFoundException,
     UnauthorizedHouseholdAccessException,
+    UnreadableReceiptApplicationException,
 )
 from backend.app.application.use_cases.imports.import_receipt_use_case import ImportReceiptRequest
 from backend.app.application.use_cases.imports.import_whatsapp_use_case import ImportWhatsAppRequest
@@ -52,6 +55,8 @@ async def import_whatsapp(
         raise HTTPException(status_code=404, detail="Hogar no encontrado")
     except UnauthorizedHouseholdAccessException:
         raise HTTPException(status_code=403, detail="No autorizado para acceder a este hogar")
+    except AIException as exc:
+        raise_ai_http_exception(exc, context="importación")
 
 
 @router.post("/receipt", response_model=ImportReceiptApiResponse, status_code=status.HTTP_201_CREATED)
@@ -83,10 +88,14 @@ async def import_receipt(
         )
     except DuplicateImportApplicationException as exc:
         raise HTTPException(status_code=409, detail=str(exc))
+    except UnreadableReceiptApplicationException as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
     except HouseholdNotFoundException:
         raise HTTPException(status_code=404, detail="Hogar no encontrado")
     except UnauthorizedHouseholdAccessException:
         raise HTTPException(status_code=403, detail="No autorizado para acceder a este hogar")
+    except AIException as exc:
+        raise_ai_http_exception(exc, context="lectura del comprobante")
 
 
 @router.get("", response_model=List[ImportBatchResponse])

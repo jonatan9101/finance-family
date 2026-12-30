@@ -10,6 +10,7 @@ class FileValidationRule:
         "image/jpeg",
         "image/jpg",
         "image/png",
+        "image/webp",
         "application/pdf",
     })
 
@@ -31,6 +32,11 @@ class FileNotFoundStorageException(StorageException):
 
 class FileStorage(Protocol):
     """Port for secure, private file storage partitioned by household."""
+
+    @property
+    def supports_direct_signed_urls(self) -> bool:
+        """True when get_signed_url() returns an externally reachable signed URL (e.g. Supabase Storage)."""
+        ...
 
     def save_file(
         self,

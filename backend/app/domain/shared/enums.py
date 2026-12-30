@@ -6,6 +6,22 @@ class HouseholdStatus(str, Enum):
     INACTIVE = "inactive"
 
 
+class HouseholdRole(str, Enum):
+    ADMIN = "admin"
+    MEMBER = "member"
+
+
+class MessagingProvider(str, Enum):
+    TELEGRAM = "telegram"
+
+
+class MessagingChannelStatus(str, Enum):
+    DISCONNECTED = "disconnected"
+    PENDING_PAIRING = "pending_pairing"
+    ACTIVE = "active"
+    PAUSED = "paused"
+
+
 class AccountType(str, Enum):
     SAVINGS = "savings"
     CHECKING = "checking"
@@ -31,6 +47,9 @@ class SourceType(str, Enum):
     WHATSAPP_TEXT = "whatsapp_text"
     IMAGE = "image"
     DOCUMENT = "document"
+    TELEGRAM_TEXT = "telegram_text"
+    TELEGRAM_IMAGE = "telegram_image"
+    TELEGRAM_DOCUMENT = "telegram_document"
 
 
 class MovementType(str, Enum):

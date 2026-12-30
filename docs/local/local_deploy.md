@@ -91,10 +91,21 @@ migraciones y los datos de prueba.
 ## 5. Migraciones de base de datos
 
 Las migraciones deben: 1. Habilitar la extensión pgvector. 2. Crear
-tablas funcionales y RAG. 3. Crear índices y funciones de búsqueda. 4.
-Crear políticas RLS. 5. Crear bucket privado `family-finance-files`. 6.
-Definir permisos mínimos. 7. Cargar categorías y datos sintéticos
-mediante seed.
+tablas funcionales y RAG (incluyendo `accounts`, `messaging_channels`,
+`messaging_sync_cursors`, columnas de paridad, `external_message_id` y
+`media_group_id` en `source_items` e índices de deduplicación). 3. Crear
+índices y funciones de búsqueda (`match_document_chunks`,
+`text_search_document_chunks`). 4. Crear políticas RLS completas y
+funciones `SECURITY DEFINER` (`is_household_member`, `is_household_admin`,
+`household_has_any_members`) sobre `households`, `household_members`,
+`accounts`, `messaging_channels`, `messaging_sync_cursors`,
+`import_batches`, `source_items`, `financial_entries`, `document_chunks`,
+`document_embeddings` y `storage.objects` por prefijo
+`{household_id}/...`. 5. Crear bucket privado `family-finance-files`
+con soporte para `text/plain`, `image/jpeg`, `image/jpg`, `image/png`,
+`image/webp` y `application/pdf`. 6. Definir permisos mínimos y backfill
+determinístico de rol `admin` en hogares existentes. 7. Cargar categorías
+y datos sintéticos mediante seed.
 
 No insertar usuarios directamente en tablas internas de Supabase Auth.
 Los usuarios de prueba deben crearse mediante el flujo de Auth o una
@@ -131,9 +142,18 @@ pip install -r requirements.txt
 ```
 
 Crear `.env` a partir de `.env.example` y completar: - URL local
-Supabase. - claves obtenidas mediante `supabase status`; - conexión
-PostgreSQL; - proveedor y API key del LLM; - modelo LLM; - proveedor y
-API key de embeddings; - modelo y dimensión de embeddings; - idioma OCR.
+Supabase (`SUPABASE_URL`); - claves obtenidas mediante `supabase status`
+(`SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_JWT_SECRET`);
+- conexión PostgreSQL (`DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres`);
+- proveedor y API key del LLM; - modelo LLM; - proveedor y API key de
+embeddings; - modelo y dimensión de embeddings; - idioma OCR.
+
+Cuando `DATABASE_URL` inicia con `postgresql://` o `postgres://`,
+`bootstrap.py` conecta automáticamente contra Supabase PostgreSQL vía
+`psycopg` v3 (usando `pgvector` y FTS español nativo). Cuando
+`SUPABASE_URL` y `SUPABASE_SERVICE_ROLE_KEY` están presentes, se activa
+automáticamente `SupabaseStorageAdapter` sobre el bucket privado
+`family-finance-files`.
 
 Las API keys externas son secretos de backend. Nunca deben exponerse al
 navegador.
@@ -148,7 +168,19 @@ Comprobar: - `http://127.0.0.1:8000/health` -
 `http://127.0.0.1:8000/ready`
 
 `/health` confirma que el proceso está activo. `/ready` verifica
-dependencias requeridas y configuración.
+la conexión real a la base de datos activa (`SELECT 1`) y reporta
+`{"status": "ready", "database": "connected", "engine": "postgresql" | "sqlite"}`
+sin exponer credenciales ni `DATABASE_URL`.
+
+Para ejecutar las pruebas de integración reales contra Supabase Local
+(PostgreSQL + `pgvector` + FTS español + RLS entre 2 hogares + Storage
+privado con URL firmada + Auth JWT y UUIDv5):
+
+``` bash
+supabase start
+supabase db reset
+pytest backend/tests/integration/test_supabase_local_integration.py -v
+```
 
 ## 7. Configurar frontend
 
@@ -195,7 +227,9 @@ Si el ejecutable no está en PATH, configurar la ruta en una variable
 documentada por el proyecto. No codificar rutas absolutas específicas de
 una máquina.
 
-## 9. Configurar proveedores de IA
+## 9. Configurar proveedores de IA y Telegram (Opcional, $0 USD/mes)
+
+### 9.1 Proveedores de IA
 
 El backend debe aceptar proveedores configurables mediante adaptadores.
 
@@ -221,6 +255,21 @@ respuesta estructurada; - medir latencia y consumo; - revisar política
 de datos del proveedor.
 
 No se debe asumir que el proveedor o modelo es gratuito.
+
+### 9.2 Grupo familiar de Telegram en modo solo lectura (`@BotFather`)
+
+Para habilitar la captura pasiva de mensajes, fotos, álbumes y documentos PDF desde un grupo familiar de Telegram con costo **$0 USD/mes** (sin webhooks públicos ni contenedores adicionales):
+
+1. Abrir `@BotFather` en Telegram y crear un bot con `/newbot` para obtener el token y nombre de usuario.
+2. **Paso obligatorio:** ejecutar `/setprivacy` en `@BotFather` → seleccionar el bot → elegir **`Disable`**. Sin este paso, Telegram bloquea los mensajes ordinarios del grupo y el bot solo recibe comandos `/...`.
+3. Configurar en `backend/.env`:
+   ```env
+   TELEGRAM_BOT_TOKEN=<token_de_botfather>
+   TELEGRAM_BOT_USERNAME=<usuario_del_bot_sin_arroba>
+   TELEGRAM_POLLING_ENABLED=true
+   ```
+4. En modo SQLite local, ejecutar `uvicorn` con `--workers 1`. En modo Supabase PostgreSQL, `Database.try_advisory_lock()` coordina automáticamente la exclusión mutua entre workers.
+5. Desde la interfaz web (**Subir Recibos y Chats**), el Administrador del hogar pulsa **"Conectar Grupo de Telegram"**, agrega el bot al grupo y envía `/vincular FAM-XXXXXX` una sola vez.
 
 ## 10. Orden de arranque
 

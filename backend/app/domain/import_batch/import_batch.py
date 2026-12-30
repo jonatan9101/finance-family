@@ -101,3 +101,43 @@ class ImportBatch:
         self.processing_started_at = None
         self.processing_completed_at = None
         self.error_summary = None
+
+    def record_streamed_item(
+        self,
+        succeeded: bool = True,
+        warning: Optional[str] = None,
+        occurred_at: Optional[datetime] = None,
+    ) -> None:
+        """Records an incremental item into a daily container batch for continuous channel ingestion.
+
+        Allowed from PENDING, PROCESSING, COMPLETED, or COMPLETED_WITH_WARNINGS.
+        Rejected from FAILED to preserve auditability of failed batches.
+        """
+        if self.status == ImportStatus.FAILED:
+            raise InvariantViolationException(
+                "Cannot record streamed item into a failed import batch."
+            )
+        now = occurred_at or datetime.now(timezone.utc)
+        if self.status == ImportStatus.PENDING:
+            self.processing_started_at = now
+
+        had_prior_warnings = (
+            self.status == ImportStatus.COMPLETED_WITH_WARNINGS or bool(self.error_summary)
+        )
+        self.total_items += 1
+        if succeeded:
+            self.processed_items += 1
+        self.processing_completed_at = now
+
+        cleaned_warning = (warning or "").strip()
+        if cleaned_warning:
+            if self.error_summary:
+                combined = f"{self.error_summary}; {cleaned_warning}"
+                self.error_summary = combined[:1000]
+            else:
+                self.error_summary = cleaned_warning[:1000]
+
+        if (not succeeded) or bool(cleaned_warning) or had_prior_warnings:
+            self.status = ImportStatus.COMPLETED_WITH_WARNINGS
+        else:
+            self.status = ImportStatus.COMPLETED

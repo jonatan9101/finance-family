@@ -10,6 +10,11 @@ from backend.app.application.use_cases.financial_entries.discard_entry import (
     DiscardFinancialEntryCommand,
     DiscardFinancialEntryUseCase,
 )
+from backend.app.application.use_cases.financial_entries.get_movement_evidence_url import (
+    EvidenceFileDTO,
+    EvidenceUrlDTO,
+    GetMovementEvidenceUrlUseCase,
+)
 from backend.app.application.use_cases.financial_entries.get_reports import GetFinancialReportUseCase
 
 __all__ = [
@@ -20,4 +25,7 @@ __all__ = [
     "DiscardFinancialEntryCommand",
     "DiscardFinancialEntryUseCase",
     "GetFinancialReportUseCase",
+    "GetMovementEvidenceUrlUseCase",
+    "EvidenceUrlDTO",
+    "EvidenceFileDTO",
 ]

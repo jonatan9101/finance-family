@@ -182,7 +182,7 @@ El sistema mantendrá continuidad operativa ante apagados o reinicios locales re
 -   El sistema persiste el marcador de avance procesado de Telegram en base de datos para reanudar exactamente desde el evento siguiente al reiniciar.
 -   Si el servidor o equipo local permanece apagado hasta por 24 horas, al encenderse nuevamente procesa de forma automática y en orden cronológico los mensajes y comprobantes soportados recibidos en grupos activos durante la desconexión.
 -   Un reinicio inesperado en medio del procesamiento no produce candidatos ni evidencias duplicadas.
--   Ante fallos transitorios de conectividad o límites temporales del proveedor de IA, el servicio aplica reintentos acotados y manejo explícito de errores sin detener indefinidamente la escucha ni exponer secretos.
+-   Ante fallos transitorios de conectividad o límites temporales del proveedor de IA, el servicio aplica reintentos acotados sin perder mensajes ni archivos en el reintento, y ante errores de credenciales/configuración detiene la escucha de forma controlada conservando el marcador de avance y sin exponer secretos.
 
 ### RF-10. Compatibilidad con importación manual existente y operación sobre Supabase Local
 

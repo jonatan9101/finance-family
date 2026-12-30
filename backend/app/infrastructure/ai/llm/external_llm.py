@@ -1,19 +1,21 @@
 import asyncio
 import json
-from typing import Any, Dict, Optional
+import random
+from typing import Any, Awaitable, Callable, Dict, Optional
 import httpx
-from backend.app.application.ports.llm_provider import LLMProvider, LLMResponse
-from backend.app.infrastructure.ai.exceptions import (
+from backend.app.application.ports.ai_exceptions import (
     LLMAuthenticationException,
+    LLMClientErrorException,
     LLMException,
     LLMRateLimitException,
     LLMTimeoutException,
     LLMValidationException,
 )
+from backend.app.application.ports.llm_provider import LLMProvider, LLMResponse
 
 
 class ExternalLLMAdapter(LLMProvider):
-    """External LLM adapter supporting OpenAI / Gemini / compatible OpenAI-compatible API endpoints."""
+    """External LLM adapter supporting OpenAI / Gemini compatible endpoints with bounded exponential backoff."""
 
     def __init__(
         self,
@@ -22,12 +24,33 @@ class ExternalLLMAdapter(LLMProvider):
         base_url: str = "https://api.openai.com/v1",
         timeout_seconds: float = 30.0,
         max_retries: int = 2,
+        base_backoff_seconds: float = 1.0,
+        client: Optional[httpx.AsyncClient] = None,
+        sleep_fn: Optional[Callable[[float], Awaitable[None]]] = None,
     ) -> None:
         self.api_key = api_key
         self.model = model
         self.base_url = base_url.rstrip("/")
         self.timeout_seconds = timeout_seconds
-        self.max_retries = max_retries
+        self.max_retries = max(0, int(max_retries))
+        self.base_backoff_seconds = max(0.0, float(base_backoff_seconds))
+        self._client = client
+        self._sleep = sleep_fn or asyncio.sleep
+
+    async def _post_completions(self, payload: Dict[str, Any], headers: Dict[str, str]) -> httpx.Response:
+        if self._client is not None:
+            return await self._client.post(
+                f"{self.base_url}/chat/completions",
+                json=payload,
+                headers=headers,
+                timeout=self.timeout_seconds,
+            )
+        async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+            return await client.post(
+                f"{self.base_url}/chat/completions",
+                json=payload,
+                headers=headers,
+            )
 
     async def generate(
         self,
@@ -75,24 +98,28 @@ class ExternalLLMAdapter(LLMProvider):
 
         for attempt in range(self.max_retries + 1):
             try:
-                async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
-                    response = await client.post(
-                        f"{self.base_url}/chat/completions",
-                        json=payload,
-                        headers=headers,
-                    )
+                response = await self._post_completions(payload, headers)
 
-                if response.status_code == 401:
+                if response.status_code in (401, 403):
                     raise LLMAuthenticationException("Invalid LLM API Key.")
                 if response.status_code in (429, 503):
                     if attempt < self.max_retries:
-                        await asyncio.sleep(1.5 * (attempt + 1))
+                        delay = self.base_backoff_seconds * (2**attempt) + random.uniform(0.0, 0.25)
+                        await self._sleep(delay)
                         continue
                     raise LLMRateLimitException(
-                        f"LLM rate limit or high demand ({response.status_code}): {response.text[:300]}"
+                        f"LLM rate limit or high demand ({response.status_code})."
+                    )
+                if 400 <= response.status_code < 500:
+                    raise LLMClientErrorException(
+                        f"LLM API client error ({response.status_code})."
                     )
                 if response.status_code != 200:
-                    raise LLMException(f"LLM API returned error {response.status_code}: {response.text}")
+                    if attempt < self.max_retries:
+                        delay = self.base_backoff_seconds * (2**attempt) + random.uniform(0.0, 0.25)
+                        await self._sleep(delay)
+                        continue
+                    raise LLMException(f"LLM API server error ({response.status_code}).")
 
                 data = response.json()
                 content = data["choices"][0]["message"]["content"]
@@ -101,8 +128,8 @@ class ExternalLLMAdapter(LLMProvider):
                 if response_schema:
                     try:
                         json.loads(content)
-                    except json.JSONDecodeError as exc:
-                        raise LLMValidationException(f"LLM output is not valid JSON: {content}") from exc
+                    except (json.JSONDecodeError, TypeError) as exc:
+                        raise LLMValidationException("LLM output is not valid JSON.") from exc
 
                 return LLMResponse(
                     content=content,
@@ -113,10 +140,14 @@ class ExternalLLMAdapter(LLMProvider):
                 )
 
             except httpx.TimeoutException as exc:
-                if attempt == self.max_retries:
-                    raise LLMTimeoutException(f"LLM API timed out after {self.timeout_seconds}s") from exc
+                if attempt < self.max_retries:
+                    await self._sleep(self.base_backoff_seconds * (2**attempt))
+                    continue
+                raise LLMTimeoutException(f"LLM API timed out after {self.timeout_seconds}s.") from exc
             except (httpx.NetworkError, httpx.RequestError) as exc:
-                if attempt == self.max_retries:
-                    raise LLMException(f"Network error calling LLM API: {exc}") from exc
+                if attempt < self.max_retries:
+                    await self._sleep(self.base_backoff_seconds * (2**attempt))
+                    continue
+                raise LLMException(f"Network error calling LLM API ({exc.__class__.__name__}).") from exc
 
         raise LLMException("Max retries exceeded calling LLM API.")

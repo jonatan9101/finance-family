@@ -101,25 +101,46 @@ Se definen tres Aggregate Roots iniciales.
     con identidad local `AccountId`, `name`, `account_type` (`savings`,
     `checking`, `cash`, `credit_card`, `digital_wallet`), `currency`,
     `institution`, `last4` y `status` (`active`, `inactive`).
+-   `MessagingChannel` (Canal de Mensajería Pasivo): entidad interna del
+    agregado `Household` (`backend/app/domain/household/messaging_channel.py`)
+    con `provider` (`telegram`), `status` (`disconnected`, `pending_pairing`,
+    `active`, `paused`), `read_only = True` inmutable, `external_chat_id`,
+    `external_chat_title`, `pairing_code_hash`, `pairing_expires_at` y
+    `linked_at`. Encapsula sus propias transiciones (`start_pairing`,
+    `complete_pairing`, `pause`, `resume`, `unlink`, `migrate_chat`) mientras
+    `Household` actúa como único punto de entrada (`request_messaging_pairing`,
+    `complete_messaging_pairing`, `pause_messaging_channel`,
+    `resume_messaging_channel`, `unlink_messaging_channel`,
+    `migrate_messaging_chat`). Nunca existe `MessagingChannelRepository`.
+-   `member_roles`: mapa `user_id -> HouseholdRole` (`admin`, `member`).
+    `Household.create()` asigna `HouseholdRole.ADMIN` al creador, expone
+    `is_admin(user_id)` y `get_member_role(user_id)`, preserva el rol
+    existente cuando `add_member(user_id, role=None)` se invoca sin rol
+    explícito (evitando degradar silenciosamente a un `ADMIN` re-enviado) y
+    protege la invariante de mantener al menos un `ADMIN` activo ante
+    cambios explícitos de rol en `add_member` y bajas en `remove_member`.
 -   **Acceso exclusivo por el Aggregate Root:** Ningún objeto externo,
     caso de uso ni repositorio puede crear, modificar o desactivar una
-    `Account` directamente; toda operación sobre cuentas debe pasar por
-    métodos del Aggregate Root `Household` (`add_account`,
-    `rename_account`, `deactivate_account`, `require_active_account`,
-    `find_account_by_last4`, `match_account_from_text`).
+    `Account` ni un `MessagingChannel` directamente; toda operación debe
+    pasar por métodos del Aggregate Root `Household`.
 
 **Responsabilidades** - Representar el hogar. - Mantener estado
 activo/inactivo. - Ser el límite de propiedad y autorización de datos. -
-Administrar el ciclo de vida e invariantes de las cuentas financieras
-del hogar.
+Administrar el ciclo de vida e invariantes de las cuentas financieras,
+roles de membresía (`HouseholdRole`) y canales de mensajería pasivos
+(`MessagingChannel`) del hogar.
 
 **Invariantes** - Un hogar debe tener identificador único. - Ninguna
 operación de negocio puede acceder a datos de otro hogar sin
-autorización. - La pertenencia de usuario se valida en el contexto de
-aplicación. - Todo hogar activo debe mantener al menos una cuenta
-activa. - No pueden existir dos cuentas activas con el mismo nombre
-(insensible a mayúsculas) dentro del mismo hogar. - No se permite crear
-ni modificar cuentas en un hogar inactivo.
+autorización. - La pertenencia y rol de usuario (`ADMIN` vs `MEMBER`) se
+validan en el contexto de aplicación (`AdminRoleRequiredException` -> `403`).
+- Todo hogar activo debe mantener al menos un `ADMIN` activo y al menos
+una cuenta activa. - No pueden existir dos cuentas activas con el mismo
+nombre (insensible a mayúsculas) dentro del mismo hogar. - No se permite
+crear ni modificar cuentas ni canales en un hogar inactivo. - Un hogar
+puede vincular como máximo 1 `MessagingChannel` por `provider` (`ChannelAlreadyLinkedException`
+si ya está `active` o `paused`), siempre en modo `read_only = True` inmutable,
+y un grupo externo no puede vincularse simultáneamente a dos hogares.
 
 No se deben cargar todos los movimientos como objetos hijos del agregado
 Household.
@@ -139,7 +160,13 @@ Failed
 finalizar como Completed mientras existan pasos obligatorios fallidos. -
 Un lote no debe procesarse concurrentemente sin mecanismo de exclusión o
 idempotencia. - Los reintentos no deben duplicar SourceItems ni
-FinancialEntries. - El cambio de estado debe ser válido y auditable.
+FinancialEntries. - El cambio de estado debe ser válido y auditable. -
+Para ingesta continua por canal (ej. lote diario contenedor de Telegram
+`"Grupo de Telegram · YYYY-MM-DD"`), `record_streamed_item(succeeded,
+warning, occurred_at)` permite registrar elementos incrementales desde
+`Pending`, `Processing`, `Completed` o `CompletedWithWarnings` (nunca
+desde `Failed`), conservando `CompletedWithWarnings` si ocurre cualquier
+advertencia o fallo parcial.
 
 ### 4.3 FinancialEntry
 
@@ -193,7 +220,9 @@ por producto.
 
 ### SourceReference
 
-Referencia estable al SourceItem, archivo o evidencia original.
+Referencia estable al SourceItem, archivo o evidencia original,
+incluyendo `source_item_id`, `original_text`, `storage_path`,
+`line_number`, `source_type` y `sender`.
 
 ### FinancialDetails
 
@@ -206,7 +235,8 @@ alterar su importe ni tipo.
 
 Entidad persistida con: - id - household_id - import_batch_id -
 source_type - sender - occurred_at - original_text - extracted_text -
-storage_path - content_hash - processing_status
+storage_path - content_hash - external_message_id - media_group_id -
+processing_status
 
 No es Aggregate Root en la primera versión. Su consistencia se controla
 mediante ImportBatch y casos de uso.
@@ -233,6 +263,19 @@ class HouseholdStatus(str, Enum):
     ACTIVE = "active"
     INACTIVE = "inactive"
 
+class HouseholdRole(str, Enum):
+    ADMIN = "admin"
+    MEMBER = "member"
+
+class MessagingProvider(str, Enum):
+    TELEGRAM = "telegram"
+
+class MessagingChannelStatus(str, Enum):
+    DISCONNECTED = "disconnected"
+    PENDING_PAIRING = "pending_pairing"
+    ACTIVE = "active"
+    PAUSED = "paused"
+
 class ImportStatus(str, Enum):
     PENDING = "pending"
     PROCESSING = "processing"
@@ -244,6 +287,9 @@ class SourceType(str, Enum):
     WHATSAPP_TEXT = "whatsapp_text"
     IMAGE = "image"
     DOCUMENT = "document"
+    TELEGRAM_TEXT = "telegram_text"
+    TELEGRAM_IMAGE = "telegram_image"
+    TELEGRAM_DOCUMENT = "telegram_document"
 
 class MovementType(str, Enum):
     INCOME = "income"
@@ -335,6 +381,13 @@ ImportBatch:
 Pending -> Processing -> Completed
                       -> CompletedWithWarnings
                       -> Failed
+Failed/CompletedWithWarnings -> Pending (reset_for_retry ante reintento de lote fallido)
+Pending/Processing/Completed/CompletedWithWarnings -> Completed | CompletedWithWarnings (record_streamed_item)
+
+MessagingChannel (encapsulado en Household):
+Disconnected -> PendingPairing -> Active <-> Paused -> Disconnected
+PendingPairing -> Disconnected (expiración / cancelación)
+Active/Paused -> Active/Paused (migrate_chat)
 
 FinancialEntry:
 Pending -> Approved
@@ -348,10 +401,11 @@ una aprobada sin una operación explícita y auditable.
 ## 11. Repositorios y puertos
 
 Puertos mínimos: - HouseholdRepository - ImportBatchRepository -
-SourceItemRepository - FinancialEntryRepository - FileStorage -
-ConversationParser - ImageTextExtractor - FinancialExtractor -
-LLMProvider - EmbeddingProvider - VectorRepository - TextRetriever -
-FinancialQueryRepository
+SourceItemRepository - FinancialEntryRepository -
+MessagingSyncCursorRepository - FileStorage - ConversationParser -
+ImageTextExtractor - FinancialExtractor - MessagingUpdateSourcePort -
+MessagingOutboundPort - LLMProvider - EmbeddingProvider -
+VectorRepository - TextRetriever - FinancialQueryRepository
 
 No crear interfaces para cada clase si no existe una necesidad de
 sustituibilidad o aislamiento de infraestructura.
@@ -363,7 +417,12 @@ sustituibilidad o aislamiento de infraestructura.
 -   Todas las consultas de recuperación aplican filtro de hogar.
 -   Las funciones SQL de búsqueda vectorial validan el ámbito de hogar.
 -   Los repositorios no exponen métodos sin alcance de hogar cuando se
-    trate de datos privados.
+    trate de datos privados. **Excepción acotada y auditada:**
+    `HouseholdRepository.get_by_messaging_chat(provider, external_chat_id)`
+    y `HouseholdRepository.get_by_pairing_code_hash(provider, pairing_code_hash)`
+    están autorizados exclusivamente para resolver el `household_id`
+    propietario de un evento entrante de mensajería externa (sin exponer
+    datos de otros hogares ni permitir consultas arbitrarias).
 -   El LLM recibe solo el contexto mínimo necesario.
 -   Las referencias de respuesta deben pertenecer al mismo hogar que la
     consulta.

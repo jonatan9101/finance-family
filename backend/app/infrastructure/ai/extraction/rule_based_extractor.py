@@ -33,19 +33,42 @@ class RuleBasedExtractor:
         "valor de la transferencia",
         "factura de venta",
         "total pagado",
+    ]
+    PENDING_BILL_INDICATORS = (
         "total a pagar",
         "cuenta de cobro",
-        "droguería",
-        "supermercado",
-    ]
+        "fecha límite de pago",
+        "fecha limite de pago",
+        "pague antes de",
+    )
+    REALIZED_ACTION_INDICATORS = (
+        "pagué",
+        "pague",
+        "compré",
+        "compre",
+        "gasté",
+        "gaste",
+        "transferí",
+        "transferi",
+        "consignaron",
+        "recibí",
+        "recibi",
+        "me pagaron",
+    )
     QUESTION_INDICATORS = ["?", "¿", "cuánto", "cuanto", "cuál", "cual", "cuándo", "cuando", "costó", "costo"]
-    FUTURE_INDICATORS = ["mañana", "manana", "próximo", "proximo", "pagaré", "pagare", "voy a pagar", "pendiente por pagar", "acordamos pagar"]
+    _QUESTION_WORD_RE = re.compile(
+        r"\b(cu[aá]nto|cu[aá]l|cu[aá]ndo|cost[oó])\b", re.IGNORECASE
+    )
+    FUTURE_INDICATORS = [
+        "mañana", "manana", "próximo", "proximo", "pagaré", "pagare",
+        "voy a pagar", "pendiente por pagar", "acordamos pagar", "falta pagar",
+    ]
     HYPOTHETICAL_INDICATORS = ["si compramos", "cotización", "cotizacion", "tal vez", "podríamos", "podriamos", "averigüé", "averigue"]
 
-    INCOME_INDICATORS = ["consignaron", "salario", "sueldo", "nómina", "nomina", "recibí", "recibi", "me pagaron", "ingreso", "abono a favor"]
+    INCOME_INDICATORS = ["consignaron", "salario", "sueldo", "nómina", "nomina", "recibí", "recibi", "me pagaron", "ingreso", "abono a favor", "cobré", "cobre"]
     EXPENSE_INDICATORS = [
         "pagué", "pague", "compré", "compre", "gasté", "gaste", "transferí", "transferi",
-        "factura", "cuenta de cobro", "total pagado", "total:", "pago exitoso",
+        "factura", "total pagado", "total:", "pago exitoso",
         "el pago fue exitoso", "pagos pse", "valor del pago", "comprobante",
     ]
 
@@ -55,8 +78,8 @@ class RuleBasedExtractor:
         is_formal_receipt = any(r in lower_text for r in self.RECEIPT_INDICATORS)
 
         if not is_formal_receipt:
-            # 1. Check Questions
-            if any(q in lower_text for q in self.QUESTION_INDICATORS):
+            # 1. Check Questions (punctuation '?'/'¿' or whole-word question cues with \b)
+            if "?" in lower_text or "¿" in lower_text or self._QUESTION_WORD_RE.search(clean_text):
                 return RawExtractionSchema(
                     has_movement=False,
                     event_status="question",
@@ -80,6 +103,17 @@ class RuleBasedExtractor:
                     event_status="hypothetical",
                     evidence_text=clean_text,
                     confidence=0.88,
+                )
+
+            # 3b. Ambiguous unpaid bills / collection notices without realized payment verb -> defer to LLM
+            if any(pb in lower_text for pb in self.PENDING_BILL_INDICATORS) and not any(
+                act in lower_text for act in self.REALIZED_ACTION_INDICATORS
+            ):
+                return RawExtractionSchema(
+                    has_movement=False,
+                    event_status="insufficient_evidence",
+                    evidence_text=clean_text,
+                    confidence=0.65,
                 )
 
         # 4. Extract Amount
@@ -319,19 +353,44 @@ class RuleBasedExtractor:
     def _resolve_category(self, text: str, movement_type: str) -> str:
         if movement_type == "income":
             return "Salario e Ingresos"
-        if re.search(r"\b(mercado|supermercado|almuerzo|comida|éxito|exito|carulla|d1|ara|restaurante)\b", text):
+        if re.search(
+            r"\b(mercado|supermercado|almuerzo|comida|éxito|exito|carulla|d1|ara|restaurante|aguacates?|frutas?|verduras?|panader[ií]a)\b",
+            text,
+        ):
             return "Alimentación"
-        if any(w in text for w in ["luz", "agua", "gas", "energía", "energia", "internet", "claro", "tigo", "epm", "servicios"]):
-            return "Servicios Públicos"
-        if any(w in text for w in ["colegio", "matrícula", "matricula", "pensión", "pension", "útiles", "utiles", "libros"]):
-            return "Educación"
-        if any(w in text for w in ["farmacia", "medicamento", "droguería", "drogueria", "médico", "medico", "salud"]):
-            return "Salud"
-        if any(w in text for w in ["arriendo", "administración", "administracion", "cuota edificio", "vivienda"]):
-            return "Vivienda"
-        if any(w in text for w in ["gasolina", "taxi", "uber", "transporte", "peaje", "parqueadero"]):
+        if re.search(r"\b(gasolina|taxi|uber|transporte|peaje|parqueadero)\b", text):
             return "Transporte"
-        if any(w in text for w in ["breb", "pagos pse", "el pago fue exitoso", "transferencia exitosa", "datos de la transferencia", "comprobante de transferencia"]):
+        if re.search(
+            r"\b(luz|agua|gas|energ[ií]a|internet|claro|tigo|epm|servicios)\b",
+            text,
+        ):
+            return "Servicios Públicos"
+        if re.search(
+            r"\b(colegio|matr[ií]cula|pensi[oó]n|[uú]tiles|libros)\b",
+            text,
+        ):
+            return "Educación"
+        if re.search(
+            r"\b(farmacia|farmatodo|medicamentos?|droguer[ií]a|m[eé]dico|salud)\b",
+            text,
+        ):
+            return "Salud"
+        if re.search(
+            r"\b(arriendo|administraci[oó]n|cuota\s+edificio|vivienda)\b",
+            text,
+        ):
+            return "Vivienda"
+        if any(
+            w in text
+            for w in [
+                "breb",
+                "pagos pse",
+                "el pago fue exitoso",
+                "transferencia exitosa",
+                "datos de la transferencia",
+                "comprobante de transferencia",
+            ]
+        ):
             return "Transferencia"
         return "Otros Gastos"
 

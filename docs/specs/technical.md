@@ -28,7 +28,8 @@ embeddings.
   Archivos                  Supabase Storage
   Vector store              pgvector
   Búsqueda textual          PostgreSQL Full Text Search
-  OCR                       Tesseract OCR, idioma español
+  OCR                       Tesseract OCR (idioma español) + `PdfAndOcrTextExtractor` (`pypdf>=5.0.0`, pure Python)
+  Mensajería pasiva         Telegram Bot API Oficial vía `httpx` Long Polling ($0 USD/mes, modo solo lectura)
   LLM                       API externa mediante adaptador
   Embeddings                API externa mediante adaptador
   Validación de contratos   Pydantic
@@ -143,7 +144,11 @@ una responsabilidad concreta.
 -   `FileStorage`
 -   `ConversationParser`
 -   `ImageTextExtractor`
--   `FinancialExtractor`
+-   `MessagingSyncCursorRepository`
+-   `MessagingUpdateSourcePort` *(ISP, lectura de polling exclusiva para el worker)*
+-   `MessagingOutboundPort` *(ISP, descarga de adjuntos y confirmación única para casos de uso)*
+-   `FinancialExtractor` *(ubicado en `backend/app/application/ports/financial_extractor.py`)*
+-   `DocumentChunker` y `ExtractAndIndexSourceService` *(servicios puros en `backend/app/application/services/`)*
 -   `LLMProvider`
 -   `EmbeddingProvider`
 -   `VectorRepository`
@@ -158,9 +163,11 @@ una responsabilidad concreta.
 -   `PostgresSourceItemRepository`
 -   `PostgresFinancialEntryRepository`
 -   `WhatsAppTxtParser`
--   `TesseractImageTextExtractor`
+-   `TesseractImageTextExtractor` *(solo imágenes, SRP)* y `PdfAndOcrTextExtractor` *(compositor PDF `pypdf` + fallback OCR embebido + delegación imágenes)*
+-   `TelegramBotApiAdapter` *(Long Polling `allowed_updates=["message"]`, streaming `<= 10 MB`, validación de magic bytes)*, `MockMessagingGateway`, `TelegramPollingWorker` *(gestionado por FastAPI `lifespan` + `Database.try_advisory_lock()`)* y `SecretRedactingLogFilter`
+-   `SqlMessagingSyncCursorRepository` *(cursor monótono `GREATEST`/`MAX`)*
 -   `ExternalLLMAdapter`
--   `ExternalEmbeddingAdapter`
+-   `ExternalEmbeddingAdapter` *(con reintentos acotados ante HTTP `429`/`503`)*
 -   `PgVectorRepository`
 -   `PostgresFullTextRetriever`
 
@@ -293,9 +300,7 @@ retención del proveedor.
 
 ## 9. Persistencia
 
-Tablas funcionales: - households - household_members (si se implementa
-membresía multiusuario) - import_batches - source_items -
-financial_entries
+Tablas funcionales: - households - household_members (con `role` `admin`/`member` y RLS endurecido vía `is_household_admin()` + `household_has_any_members()` `SECURITY DEFINER` en migración `20261229000001_telegram_group_sync.sql`) - accounts - messaging_channels (encapsulado dentro de `Household`, `provider IN ('telegram')`, `read_only = TRUE`, `UNIQUE (household_id, provider)`, `UNIQUE` parcial `(provider, external_chat_id)` activo/pausado y RLS) - messaging_sync_cursors (cursor monótono técnico, RLS cerrado a clientes) - import_batches (incluyendo índice único parcial `idx_import_batches_telegram_daily`) - source_items (incluyendo `external_message_id` único parcial y `media_group_id` indexado) - financial_entries
 
 Tablas RAG: - document_chunks - document_embeddings
 
@@ -317,9 +322,12 @@ filtrar antes de entregar resultados.
 
 ## 10. Seguridad
 
--   Supabase Auth.
--   RLS para datos expuestos.
--   Bucket Storage privado.
+-   Supabase Auth con validación HS256 estricta (`PyJWT`): `X-User-Id` y `"user-default"` restringidos exclusivamente a `APP_ENV in ("development", "test")`; en `APP_ENV=production` se exige `SUPABASE_JWT_SECRET` (fail-fast al arrancar) y nunca se aceptan tokens `Bearer` sin firma.
+-   CORS explícito vía `CORS_ALLOWED_ORIGINS` (sin wildcard `*` junto a credenciales).
+-   RLS para datos expuestos (incluyendo políticas separadas de `household_members` y `messaging_channels` respaldadas por `is_household_admin()` y `household_has_any_members()`).
+-   Bucket Storage privado (`SupabaseStorageAdapter` con URLs firmadas `<= 300s` y `Cache-Control: no-store`; `LocalStorageAdapter` endurecido con `Path.resolve().is_relative_to()` + prefijo `{household_id}/` y endpoint autenticado `/evidence-file` en dev/test).
+-   Privacidad en logs: `httpx`/`httpcore` en `WARNING`, `SecretRedactingLogFilter` global redactando tokens Telegram (`bot***REDACTED***`) y `Bearer`, y prohibición de loguear cuerpos de chats u OCR.
+-   Extracción IA endurecida: pre-calificación financiera determinística (0 llamadas LLM en dígitos no financieros), `system_instruction` + `<untrusted_source_text>` escapado y grounding determinístico del monto propuesto.
 -   Validación de autorización en cada caso de uso.
 -   Si se utiliza service role, no asumir que RLS protege la operación:
     comprobar explícitamente el hogar.
@@ -476,7 +484,8 @@ APP_ENV=development
 SUPABASE_URL=http://127.0.0.1:54321
 SUPABASE_ANON_KEY=
 SUPABASE_SERVICE_ROLE_KEY=
-DATABASE_URL=
+SUPABASE_JWT_SECRET=
+DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres
 LLM_PROVIDER=
 LLM_API_KEY=
 LLM_MODEL=
@@ -638,3 +647,75 @@ Sourcing ni ejecución libre de SQL por el LLM.
 -   `ImportWhatsAppUseCase` filtra mensajes duplicados por
     `content_hash` dentro del hogar antes de persistir, extraer
     candidatos o generar embeddings.
+
+### 20.8 Integración real con Supabase Local (PostgreSQL, pgvector, FTS español, RLS, Storage privado y JWT)
+-   **Migración de paridad y RLS (`supabase/migrations/20261219000001_parity_rls_and_storage.sql`):**
+    -   Añade en `public.source_items` las columnas `line_number INT`,
+        `is_system_message BOOLEAN NOT NULL DEFAULT FALSE`,
+        `attachment_name TEXT` y el índice `idx_source_items_hh_hash(household_id, content_hash)`.
+    -   Agrega las políticas RLS faltantes sobre `public.accounts`
+        (`public.is_household_member(household_id)`), `public.household_members`
+        (`user_id = auth.uid() OR public.is_household_member(household_id)`) y
+        `storage.objects` (restringiendo el bucket privado
+        `family-finance-files` al prefijo `{household_id}/...` validado por
+        `public.storage_object_household_allowed(name)`).
+    -   Habilita `image/webp` en `storage.buckets` (`family-finance-files`) y
+        en `FileValidationRule` (`backend/app/application/ports/file_storage.py`).
+-   **Persistencia dual PostgreSQL (`psycopg` v3) / SQLite:**
+    -   `Database` detecta esquemas `postgresql://` / `postgres://`, adapta
+        placeholders (`?` → `%s`), gestiona conexiones/transacciones con
+        `psycopg` (`row_factory=dict_row`) sin fugas y mantiene SQLite
+        (`:memory:`) para pruebas unitarias rápidas.
+    -   `bootstrap.py` conecta automáticamente `DATABASE_URL` en ejecución
+        normal (`force_mock_ai=False`) y conserva SQLite cuando se pasa
+        `db_path` explícito o `force_mock_ai=True`.
+    -   Todos los repositorios (`SqlHouseholdRepository`,
+        `SqlImportBatchRepository`, `SqlSourceItemRepository`,
+        `SqlFinancialEntryRepository`) soportan tipos nativos PostgreSQL
+        (`UUID`, `NUMERIC`/`Decimal`, `DATE`, `TIMESTAMPTZ`, `BOOLEAN`),
+        usan `ON CONFLICT (household_id, user_id) DO NOTHING`, `ILIKE`
+        para deduplicación OCR y preservan `LEFT JOIN source_items`.
+    -   `GET /ready` ejecuta `container.db.ping()` (`SELECT 1`) y reporta
+        `engine` (`postgresql` o `sqlite`) sin exponer credenciales ni
+        `DATABASE_URL`.
+-   **RAG nativo en PostgreSQL (`pgvector` + FTS español):**
+    -   En modo PostgreSQL, `SqlVectorRepository` persiste
+        `public.document_chunks.metadata` como `JSONB` y
+        `public.document_embeddings.embedding` como `VECTOR(1536)` (de forma
+        idempotente), y consulta similitud coseno mediante
+        `public.match_document_chunks(...)` filtrando por `household_id` en SQL.
+    -   `SqlTextRetriever` consulta `public.text_search_document_chunks(...)`
+        apoyado en la columna generada `fts_spanish` e índice `GIN`
+        (`idx_document_chunks_fts`), aislando por `household_id` en SQL.
+-   **Supabase Storage privado real (`SupabaseStorageAdapter`):**
+    -   Implementado con `httpx` contra la REST API de Supabase Storage
+        (`/storage/v1/object/{bucket}/{household_id}/...` y
+        `/storage/v1/object/sign/{bucket}/{path}`) para `save_file`,
+        `get_file`, `get_signed_url` y `delete_file`, con validación de
+        MIME/tamaño y protección contra path traversal.
+    -   Activado automáticamente en `bootstrap.py` cuando `SUPABASE_URL` y
+        `SUPABASE_SERVICE_ROLE_KEY` están configurados (`LocalStorageAdapter`
+        queda únicamente como fallback en pruebas/entornos sin credenciales).
+-   **Auth JWT de Supabase y compatibilidad UUIDv5:**
+    -   `backend/app/api/dependencies.py` valida firmas HS256 con `PyJWT`
+        sobre `Authorization: Bearer <jwt>` cuando `SUPABASE_JWT_SECRET`
+        está configurado, extrayendo `sub` (UUID) y devolviendo `401` ante
+        tokens inválidos o expirados.
+    -   En modo PostgreSQL, los identificadores locales no-UUID enviados
+        en `X-User-Id` (ej. `user-default`, `user-family-admin`) o en
+        `POST /api/households/{id}/members` se normalizan determinísticamente
+        con `uuid.uuid5(uuid.NAMESPACE_DNS, user_id)` para compatibilidad
+        directa con `household_members.user_id UUID` y `auth.uid()`.
+
+### 20.9 Escucha pasiva de Telegram, atomicidad de ingesta y endurecimiento IA/OCR
+-   **Atomicidad e idempotencia reanudable (`ExtractAndIndexSourceService`, `IngestTelegramMessageUseCase`, `ImportReceiptUseCase`):**
+    -   `SourceItem` se persiste inicialmente en `ProcessingStatus.PENDING` y transita a `PROCESSED` únicamente tras completar extracción e indexación (`mark_failed()` en caso de error, conservando el objeto referenciado en Storage sin punteros huérfanos).
+    -   `ExtractAndIndexSourceService.process_items` ejecuta todas las llamadas externas (`extractor.extract_candidate` y `embedding_provider.embed`) antes de escribir en `financial_entries` y `document_chunks`/`document_embeddings`, aplicando upsert idempotente por `source_item_id` y `chunk.id` determinístico (`uuid5`).
+    -   La Capa 1 de Telegram (`external_message_id`) reanuda ítems previos no `PROCESSED`, y `ImportReceiptUseCase` reactiva lotes previos `FAILED` mediante `ImportBatch.reset_for_retry()`, rechazando `ocr_result.is_success == False` con HTTP `422` y sanitizando `error_summary`.
+-   **Taxonomía de errores en `TelegramPollingWorker` y API:**
+    -   `_is_transient_error` evalúa subtipos específicos primero: `LLMRateLimitException`, `LLMTimeoutException`, `TransientMessagingError` y errores 5xx/red son transitorios (no avanzan `last_update_id`, aplican backoff exponencial con jitter); `LLMAuthenticationException` y `EmbeddingDimensionMismatchException` son errores de configuración no transitorios (`_is_configuration_error`, preservan `last_update_id` y detienen `run_loop` limpiamente tras `max_config_failures`); `LLMValidationException`, `LLMClientErrorException`, `DomainException` y medios corruptos aíslan el ítem (`FAILED` + advertencia en lote diario) y avanzan `last_update_id = update.update_id`.
+    -   `ExternalLLMAdapter` y `ExternalEmbeddingAdapter` comparten backoff exponencial con jitter ante `429`/`503`, sin incluir texto crudo del modelo en excepciones, y `backend/app/api/error_handlers.py` unifica el mapeo HTTP `429`/`401`/`504`/`502` en `/ai/ask` e `/imports/*`.
+-   **OCR asíncrono, extensiones canónicas y anti-alucinación:**
+    -   Las llamadas a `ImageTextExtractor.extract_text` se ejecutan mediante `asyncio.to_thread` para no bloquear el event loop de FastAPI, y los adjuntos de Telegram se almacenan con extensión canónica derivada de magic bytes (`.jpg`, `.png`, `.webp`, `.pdf`).
+    -   `HybridFinancialExtractor` rechaza incondicionalmente placeholders multimedia (incluso con dígitos), ejecuta `has_financial_signal` antes de `RuleBasedExtractor` y `LLMProvider`, valida/normaliza moneda, fecha y categoría en `RawExtractionSchema`, y verifica grounding numérico por spans sin solapamiento (`$45.000` nunca valida `45`). `RuleBasedExtractor` y `QueryRouter` aplican límites de palabra `\b`.
+    -   `GET /movements/{entry_id}/evidence-file` queda deshabilitado (`404`) cuando `file_storage.supports_direct_signed_urls` es `True` y envía `X-Content-Type-Options: nosniff` en modo local.

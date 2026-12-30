@@ -1,6 +1,6 @@
 # MVP de Gestión Financiera Familiar con IA y RAG
 
-Este proyecto es una aplicación web integral para la gestión financiera familiar que importa conversaciones de WhatsApp (TXT) y comprobantes visuales mediante OCR, extrae candidatos de movimientos de ingresos y gastos mediante reglas determinísticas y LLM, exige revisión y aprobación humana obligatoria, indexa fuentes en pgvector y PostgreSQL Full Text Search, y responde consultas financieras y conversacionales combinando SQL y RAG con citas y evidencias verificables.
+Este proyecto es una aplicación web integral para la gestión financiera familiar que importa conversaciones de WhatsApp (TXT), comprobantes visuales/PDF (`Tesseract` + `pypdf`) y captura pasivamente (modo solo lectura, $0 USD/mes) mensajes, fotos, álbumes y documentos PDF desde un grupo familiar autorizado de Telegram; extrae candidatos de ingresos y gastos mediante reglas determinísticas y LLM, exige revisión y aprobación humana obligatoria con vista previa privada del comprobante y asentamiento en cuentas familiares activas, indexa fuentes en `pgvector` y PostgreSQL Full Text Search, y responde consultas financieras y conversacionales combinando SQL y RAG con citas verificables en lenguaje natural.
 
 ---
 
@@ -13,22 +13,24 @@ finance_family/
 ├── backend/
 │   ├── app/
 │   │   ├── domain/               # Entidades, Value Objects, Agregados, Enums, Reglas
-│   │   │   ├── household/        # Agregado Household (hogares y miembros)
-│   │   │   ├── import_batch/     # Agregado ImportBatch (lotes y trazabilidad)
+│   │   │   ├── household/        # Agregado Household (hogares, roles, cuentas y MessagingChannel)
+│   │   │   ├── import_batch/     # Agregado ImportBatch (lotes manuales y lote diario continuo)
 │   │   │   ├── financial_entry/  # Agregado FinancialEntry (movimientos y estados)
-│   │   │   ├── source_item/      # Elementos de origen (mensajes, fragmentos)
+│   │   │   ├── source_item/      # Elementos de origen (mensajes, comprobantes, álbumes)
 │   │   │   ├── document_chunk/   # Chunks vectorizables para RAG
-│   │   │   └── shared/           # Money (Decimal), CurrencyCode, TransactionDate, Category
-│   │   ├── application/          # Casos de uso y Puertos (interfaces)
-│   │   │   ├── ports/            # Repositorios, Storage, OCR, LLM, Embeddings, Retrievers
-│   │   │   └── use_cases/        # Revisión, Importación, Q&A RAG/SQL, Exportación
-│   │   ├── infrastructure/       # Adaptadores de persistencia, IA, OCR y almacenamiento
-│   │   │   ├── persistence/      # Repositorios SQL (PostgreSQL / SQLite)
-│   │   │   ├── storage/          # LocalStorage / Supabase Storage privado
+│   │   │   └── shared/           # Money (Decimal), CurrencyCode, TransactionDate, SourceReference
+│   │   ├── application/          # Casos de uso, servicios puros y Puertos (interfaces ISP)
+│   │   │   ├── ports/            # Repositorios, Storage, OCR, FinancialExtractor, Messaging, IA
+│   │   │   ├── services/         # DocumentChunker y ExtractAndIndexSourceService (DRY)
+│   │   │   └── use_cases/        # Revisión, Evidencias, Hogares/RBAC, Canales Telegram, Q&A, CSV
+│   │   ├── infrastructure/       # Adaptadores de persistencia, mensajería, IA, OCR y almacenamiento
+│   │   │   ├── persistence/      # Repositorios SQL (PostgreSQL / SQLite) + try_advisory_lock
+│   │   │   ├── storage/          # LocalStorage seguro / Supabase Storage privado
+│   │   │   ├── messaging/        # TelegramBotApiAdapter (Long Polling), Worker, Mock, LogFilter
 │   │   │   ├── whatsapp/         # WhatsAppTxtParser multi-formato
-│   │   │   ├── ocr/              # Tesseract OCR en español y MockOCR
-│   │   │   └── ai/               # LLMProvider, EmbeddingProvider, Chunker, HybridRetriever
-│   │   ├── api/                  # Endpoints REST FastAPI, esquemas Pydantic y autorización
+│   │   │   ├── ocr/              # Tesseract OCR (español) + PdfAndOcrTextExtractor (pypdf)
+│   │   │   └── ai/               # LLMProvider, EmbeddingProvider, HybridExtractor, HybridRetriever
+│   │   ├── api/                  # Endpoints REST FastAPI (households, channels, movements, ai), JWT
 │   │   └── bootstrap.py          # Composición explícita de dependencias (Composition Root)
 │   ├── tests/
 │   │   ├── unit/                 # Pruebas unitarias de dominio y casos de uso
@@ -42,8 +44,10 @@ finance_family/
 │   ├── app/                      # App Router (layout, page principal, globals.css)
 │   ├── features/                 # DashboardView, ImportView, ReviewView, AssistantView
 │   └── lib/                      # Cliente API tipado para comunicación con backend
+├── .agents/skills/               # Skills del proyecto (ciclo de vida /feature.*)
 ├── supabase/                     # Configuración, migraciones pgvector y seed SQL
 ├── docs/                         # Especificaciones, ADRs y evaluación académica
+│   ├── specs/                    # Especificaciones maestras, wip/ y features/
 │   └── evaluation/               # Protocolo, dataset ground truth y benchmarks
 ├── AGENTS.md                     # Reglas de operación para agentes y desarrolladores
 ├── TASK.json                     # Tablero oficial de tareas y trazabilidad
@@ -65,7 +69,7 @@ finance_family/
 
 - **Python:** Versión 3.12.
 - **Node.js:** Versión 20+ o 22 LTS y npm.
-- **Docker Desktop (opcional para Postgres local):** Para ejecutar `supabase start`. El backend incluye adaptador SQL portable compatible con SQLite y PostgreSQL.
+- **Docker Desktop (para Supabase Local real):** Para ejecutar `supabase start` y `supabase db reset` (PostgreSQL 15 + `pgvector` + FTS español + RLS + Storage privado). Cuando `DATABASE_URL` y las credenciales de Supabase están configuradas, el backend usa `psycopg` v3, `SupabaseStorageAdapter` y validación JWT (`PyJWT`); en pruebas unitarias rápidas usa SQLite (`:memory:`) y `LocalStorageAdapter`.
 - **Tesseract OCR (opcional):** Con datos en español (`spa`). Se incluye `MockImageTextExtractor` con fixtures determinísticos para desarrollo y CI.
 
 ---
@@ -137,11 +141,17 @@ supabase db reset
 supabase status
 ```
 
+### 3.4 Integración pasiva con Grupo de Telegram (Opcional, $0 USD/mes)
+
+1. Crear el bot en `@BotFather` (`/newbot`) y **ejecutar obligatoriamente `/setprivacy` → `Disable`** para permitir la lectura pasiva de mensajes ordinarios en el grupo familiar.
+2. Configurar en `backend/.env`: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME` y `TELEGRAM_POLLING_ENABLED=true`.
+3. En la sección **Subir Recibos y Chats**, el Administrador del hogar pulsa **"Conectar Grupo de Telegram"**, agrega el bot al grupo y envía `/vincular FAM-XXXXXX` una sola vez. El bot emite una única confirmación breve y opera en silencio absoluto. *(Ver guía detallada y ADR en [docs/adr/0001-telegram-long-polling-and-pypdf-extractor.md](./docs/adr/0001-telegram-long-polling-and-pypdf-extractor.md) y [docs/local/local_deploy.md](./docs/local/local_deploy.md)).*
+
 ---
 
 ## 4. Ejecución de Pruebas y Verificación
 
-La suite de pruebas cuenta con **100 pruebas automatizadas** que cubren el 100% de los requisitos funcionales, de seguridad, de persistencia y de recuperación.
+La suite de pruebas cuenta con **199 pruebas automatizadas** (dominio DDD puro, casos de uso, repositorios, contratos API, los 10 bloques de seguridad/casos negativos, E2E con recuperación tras apagado de 24h y las 7 pruebas de integración reales contra Supabase Local Docker con PostgreSQL + `pgvector` + FTS español + RLS anti-escalación + Storage privado).
 
 ### 4.1 Ejecutar Suite Completa del Backend
 
@@ -172,7 +182,7 @@ pytest backend/tests -v
   pytest backend/tests/eval/eval_extraction.py backend/tests/eval/eval_rag.py -v
   ```
 
-### 4.3 Verificación del Frontend Web
+### 4.3 Verificación del Frontend Web e Integración Continua (CI)
 
 ```bash
 # Verificación de tipos TypeScript
@@ -181,6 +191,10 @@ npm run typecheck --prefix web
 # Compilación y build estático optimizado de producción
 npm run build --prefix web
 ```
+
+- **Integración Continua (`.github/workflows/`):**
+  - `ci.yml`: ejecuta en un clon limpio la suite completa de `pytest` sobre **Python 3.12** (con Tesseract en español) y `npm ci` + `npm run typecheck` + `npm run build` sobre **Node.js 20** (validando el cliente versionado `web/lib/api.ts`).
+  - `docs-sync-check.yml`: valida automáticamente que cada cambio en `domain/`, `application/`, `api/`, `infrastructure/` o `web/` sincronice su documentación maestra en el mismo commit.
 
 ---
 
@@ -229,6 +243,13 @@ El proyecto implementa un protocolo de evaluación formal para maestría en IA c
 
 ---
 
-## 7. Gestión del Proyecto y Trazabilidad
+## 7. Gestión del Proyecto, Features y Trazabilidad
 
-Todas las fases de desarrollo y estados de ejecución se registran de forma auditable en [TASK.json](file:///D:/Jonatan/maestria/generative_ai/finance_family/TASK.json) cumpliendo las directrices operativas de [AGENTS.md](file:///D:/Jonatan/maestria/generative_ai/finance_family/AGENTS.md).
+- Todas las fases base de desarrollo y estados de ejecución se registran de forma auditable en [TASK.json](./TASK.json) cumpliendo las directrices operativas de [AGENTS.md](./AGENTS.md).
+- Las iteraciones de nuevas features utilizan la skill del proyecto en `.agents/skills/feature-specs/` y sus comandos:
+  - `/feature.start`: inicializa `docs/specs/wip/<feature-slug>/` (`functional.md`, `technical.md`, `architecture.md`, `tasks.json`).
+  - `/feature.functional`: define `functional.md` en 2 iteraciones (Product Owner & Project Leader).
+  - `/feature.technical`: define `technical.md`, `architecture.md` (Mermaid) y `tasks.json` con 3 subagentes (Pragmático, Crítico y Conciliador).
+  - `/feature.build`: implementa `task-###` o todas las tareas pendientes como Senior Developer, actualizando `AGENTS.md`, `README.md` y `docs/specs/contracts.md`.
+  - `/feature.review`: ejecuta auditoría Zero Tolerant / Zero Complacient (DDD Eric Evans, arquitectura, calidad Backend/Web, UX e inclusividad, mutaciones) con 3 subagentes QA.
+  - `/feature.finish`: valida que el 100% de las tareas estén en `completed` y promueve la feature a `docs/specs/features/<feature-slug>/`.

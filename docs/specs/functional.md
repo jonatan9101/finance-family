@@ -68,14 +68,15 @@ ni modificar permisos.
 -   Registro y autenticación de usuarios.
 -   Creación y acceso a un hogar.
 -   Importación manual de chats exportados de WhatsApp en TXT.
--   Carga de imágenes y comprobantes JPG, JPEG y PNG.
+-   Carga manual de imágenes y comprobantes JPG, JPEG, PNG, WEBP y PDF.
+-   Integración pasiva (modo solo lectura) con un grupo autorizado de Telegram por hogar: vinculación en 3 pasos por código temporal (`FAM-XXXXXX`, 10 min, exclusivo para Administrador del hogar), captura automática de mensajes de texto, fotos, álbumes y documentos PDF (con consolidación de nota adjunta/caption), deduplicación unificada, indexación selectiva de mensajes sustantivos y recuperación tras apagado (hasta 24 h).
 -   Asociación de adjuntos con mensajes cuando los nombres y referencias
     lo permitan.
 -   Lectura de mensajes, fechas, remitentes y texto multilínea.
--   OCR de imágenes en español mediante Tesseract.
+-   OCR de imágenes en español mediante Tesseract y extracción de texto en documentos PDF (`pypdf` con fallback OCR).
 -   Extracción de candidatos de ingresos y gastos mediante reglas y LLM
-    API.
--   Revisión, corrección, aprobación y descarte de candidatos.
+    API, con sugerencia automática de cuenta familiar (`Household.match_account_from_text`).
+-   Revisión, corrección, aprobación (asentando en cuenta activa del hogar) y descarte de candidatos, incluyendo vista previa privada temporal del comprobante original.
 -   Almacenamiento del archivo original y referencias a la fuente.
 -   Indexación de mensajes y texto OCR para RAG.
 -   Embeddings generados mediante API.
@@ -89,8 +90,9 @@ ni modificar permisos.
 
 ### 4.2 Fuera de alcance inicial
 
--   Conexión directa a WhatsApp o lectura en tiempo real.
--   Acceso a cuentas personales o WhatsApp Web.
+-   Conexión directa a WhatsApp, lectura en tiempo real de WhatsApp o acceso a WhatsApp Web *(la lectura pasiva en modo solo lectura queda habilitada exclusivamente para un grupo autorizado de Telegram con consentimiento explícito del Administrador del hogar)*.
+-   Envío automático de mensajes conversacionales o interacción tipo chatbot dentro de Telegram *(solo se permite una única confirmación breve al completar `/vincular <código>`)*.
+-   Aprobación, corrección o descarte de movimientos desde mensajería externa (toda decisión financiera ocurre en la app web autenticada).
 -   Sincronización bancaria.
 -   Aprobación automática de movimientos.
 -   Entrenamiento o fine-tuning de modelos propios.
@@ -383,12 +385,25 @@ ingresa el dinero y llevar un control financiero efectivo:
     movimiento, y consultar balances oficiales tanto globales como
     desglosados por cuenta.
 
-### 11.6 Prevención de duplicados en comprobantes y chats
+### 11.6 Prevención de duplicados, reintento seguro de fallos y accesibilidad del visor
 Para proteger la integridad contable del hogar:
 -   El sistema rechaza la carga repetida de una misma imagen/comprobante
-    dentro del mismo hogar (tanto por archivo idéntico como por número
-    único de comprobante `Comprobante No.` / `CUS`) informando al
-    usuario sin crear movimientos duplicados.
--   Al re-importar una exportación actualizada de WhatsApp, los mensajes
-    ya importados anteriormente se omiten automáticamente para procesar
-    únicamente mensajes nuevos.
+    ya procesado exitosamente dentro del mismo hogar (tanto por archivo
+    idéntico como por número único de comprobante `Comprobante No.` / `CUS`)
+    informando al usuario sin crear movimientos duplicados.
+-   Si la carga de un comprobante falla por una condición temporal del
+    servicio de análisis (por ejemplo, límite temporal de solicitudes), el
+    usuario puede volver a subir el mismo archivo para completar su
+    procesamiento sin recibir bloqueos falsos por duplicado; los archivos
+    ilegibles o sin texto útil se informan honestamente con advertencia.
+-   Al re-importar una exportación actualizada de WhatsApp o reanudar la
+    escucha pasiva de un grupo familiar de Telegram tras un fallo temporal,
+    los elementos ya procesados se omiten y los elementos incompletos se
+    reprocesan de manera idempotente sin perder mensajes ni duplicar
+    candidatos.
+-   La carga de comprobantes admite imágenes en formato `JPEG`, `JPG`,
+    `PNG`, `WEBP` (`image/webp`), texto plano (`text/plain`) y `PDF`
+    (`application/pdf`), siempre almacenadas de forma privada por hogar, y
+    su vista previa en la bandeja de revisión protege contra cruces entre
+    movimientos seleccionados e incluye cierre por teclado (`Escape`) y
+    atributos accesibles de diálogo.
