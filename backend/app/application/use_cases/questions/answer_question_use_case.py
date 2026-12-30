@@ -1,4 +1,5 @@
 import json
+import re
 import unicodedata
 from decimal import Decimal
 from typing import Dict, List, Optional, Tuple
@@ -34,6 +35,19 @@ def format_source_type_label(source_type: Optional[str]) -> str:
     if not source_type:
         return "Registro del hogar"
     return SOURCE_TYPE_NATURAL_LABELS.get(source_type.strip().lower(), "Registro del hogar")
+
+
+_PROMPT_DELIMITER_TAG_RE = re.compile(
+    r"</?(?:context_evidence|user_question|system)>",
+    re.IGNORECASE,
+)
+
+
+def sanitize_untrusted_prompt_text(text: str) -> str:
+    """Neutralizes prompt delimiter tags inside untrusted evidence or user input (OWASP LLM01)."""
+    if not text:
+        return ""
+    return _PROMPT_DELIMITER_TAG_RE.sub("[redacted-tag]", text)
 
 
 INSUFFICIENT_EVIDENCE_MSG = (
@@ -182,9 +196,10 @@ class AnswerQuestionUseCase:
 
         citations = self._build_citations(search_results)
         evidence_text = self._build_evidence_context(search_results)
+        safe_question = sanitize_untrusted_prompt_text(request.question)
 
         prompt = (
-            f"Pregunta del usuario:\n{request.question}\n\n"
+            f"Pregunta del usuario:\n<user_question>\n{safe_question}\n</user_question>\n\n"
             f"<context_evidence>\n{evidence_text}\n</context_evidence>\n\n"
             f"Instrucción: Responde la pregunta basándote estrictamente en <context_evidence>. "
             f"Incluye las referencias a las fuentes entre corchetes, por ejemplo [Fuente: archivo.txt]."
@@ -236,9 +251,10 @@ class AnswerQuestionUseCase:
 
         citations = self._build_citations(search_results) if search_results else []
         evidence_text = self._build_evidence_context(search_results) if search_results else "No hay conversaciones coincidentes."
+        safe_question = sanitize_untrusted_prompt_text(request.question)
 
         prompt = (
-            f"Pregunta del usuario:\n{request.question}\n\n"
+            f"Pregunta del usuario:\n<user_question>\n{safe_question}\n</user_question>\n\n"
             f"Resumen oficial de movimientos aprobados del hogar:\n"
             f"- Ingresos aprobados: $ {summary.total_income:,.2f} COP\n"
             f"- Gastos aprobados: $ {summary.total_expense:,.2f} COP\n"
@@ -256,13 +272,18 @@ class AnswerQuestionUseCase:
             temperature=0.0,
         )
 
+        has_sufficient = (
+            INSUFFICIENT_EVIDENCE_MSG not in llm_res.content
+            and (summary.approved_count > 0 or bool(citations))
+        )
+
         return AnswerQuestionResponse(
             household_id=request.household_id,
             question=request.question,
             query_type=QueryType.HYBRID.value,
             answer=llm_res.content,
-            has_sufficient_evidence=True,
-            citations=citations,
+            has_sufficient_evidence=has_sufficient,
+            citations=citations if has_sufficient else [],
             sql_data=sql_data,
         )
 
@@ -299,11 +320,14 @@ class AnswerQuestionUseCase:
         for idx, r in enumerate(results, 1):
             meta = r.metadata or {}
             source_label = format_source_type_label(meta.get("source_type"))
-            sender = (meta.get("sender") or "").strip()
-            dt = str(meta.get("occurred_at") or meta.get("timestamp") or meta.get("created_at") or "").strip()
+            sender = sanitize_untrusted_prompt_text((meta.get("sender") or "").strip())
+            dt = sanitize_untrusted_prompt_text(
+                str(meta.get("occurred_at") or meta.get("timestamp") or meta.get("created_at") or "").strip()
+            )
             ref_parts = [p for p in (source_label, sender, dt) if p]
             ref = " · ".join(ref_parts) or f"Registro {idx}"
-            blocks.append(f"--- Evidencia {idx} (Referencia: {ref}) ---\n{r.content}")
+            safe_content = sanitize_untrusted_prompt_text(r.content)
+            blocks.append(f"--- Evidencia {idx} (Referencia: {ref}) ---\n{safe_content}")
         return "\n\n".join(blocks)
 
     @staticmethod

@@ -93,8 +93,8 @@ def test_import_receipt_and_correct_movement(client: DirectAsgiClient):
     res_hh = client.post("/api/households", json={"name": "Hogar Recibo", "default_currency": "COP"}, headers=headers)
     household_id = res_hh.json()["id"]
 
-    # 2. Upload receipt image
-    image_bytes = b"SIMULATED_PNG_RECEIPT_HEADER_TOTAL_50000"
+    # 2. Upload receipt image (with valid PNG binary magic bytes)
+    image_bytes = b"\x89PNG\r\n\x1a\nSIMULATED_PNG_RECEIPT_HEADER_TOTAL_50000"
     files = {"file": ("recibo_almuerzo.png", io.BytesIO(image_bytes), "image/png")}
 
     res_import = client.post(f"/api/households/{household_id}/imports/receipt", files=files, headers=headers)
@@ -170,7 +170,7 @@ def test_duplicate_receipt_and_whatsapp_blocked(client: DirectAsgiClient):
     household_id = res_hh.json()["id"]
 
     # 1. First receipt upload succeeds (201)
-    img_bytes = b"UNIQUE_RECEIPT_IMAGE_BYTES_FOR_DEDUP_TEST"
+    img_bytes = b"\x89PNG\r\n\x1a\nUNIQUE_RECEIPT_IMAGE_BYTES_FOR_DEDUP_TEST"
     res1 = client.post(
         f"/api/households/{household_id}/imports/receipt",
         files={"file": ("factura_farmacia.png", io.BytesIO(img_bytes), "image/png")},

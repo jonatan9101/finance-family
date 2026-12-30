@@ -354,15 +354,28 @@ derivadas de incidentes y validaciones reales en el proyecto:
     `/evidence-file` consultando `file_storage.supports_direct_signed_urls`
     (deshabilitando `/evidence-file` cuando hay URLs firmadas directas y
     enviando `X-Content-Type-Options: nosniff` en modo local).
--   **Seguridad Auth/RLS/Logs/IA:** `X-User-Id` y `"user-default"` quedan
-    restringidos a `APP_ENV in ("development", "test")`; nunca se aceptan
-    tokens `Bearer` sin firma; CORS usa `CORS_ALLOWED_ORIGINS` explícito;
-    RLS de `household_members` usa `is_household_admin()` y
-    `household_has_any_members()` (`SECURITY DEFINER`) para evitar puntos
-    ciegos de visibilidad RLS; `httpx`/`httpcore` operan en `WARNING` con
-    `SecretRedactingLogFilter` global; `HybridFinancialExtractor` aplica
-    pre-calificación financiera determinística, `system_instruction` +
-    `<untrusted_source_text>` escapado y grounding de montos.
+-   **Seguridad Auth/RLS/Logs/IA y Hardening OWASP:** `APP_ENV` opera
+    *fail-closed* a `"production"` cuando no está definida fuera de
+    `pytest`; `X-User-Id` y `"user-default"` quedan restringidos a
+    `APP_ENV in ("development", "test")`; nunca se aceptan tokens
+    `Bearer` sin firma ni JWTs con audiencia distinta a `authenticated` o
+    `role="anon"`; producción exige PostgreSQL + Supabase Storage en
+    arranque (sin fallback silencioso a SQLite/local), oculta `/docs` y
+    omite `"engine"` en `/ready`. CORS usa `CORS_ALLOWED_ORIGINS`,
+    métodos y headers explícitos; `SecurityHeadersMiddleware` y
+    `web/next.config.js` emiten cabeceras OWASP (`nosniff`, `DENY`, CSP,
+    HSTS) y topes de tamaño de cuerpo (`413`); `SlidingWindowRateLimiter`
+    acota endpoints costosos (`429` + `Retry-After`). La carga manual de
+    comprobantes valida magic bytes y extensión canónica mediante
+    `media_validation.py` (`10 MB` recibos; `5 MB` / `500` mensajes
+    WhatsApp); `ManageHouseholdAccountsUseCase` exige rol `ADMIN` (`403`)
+    para crear/desactivar cuentas; `ExportMovementsCsvUseCase` neutraliza
+    CSV Formula Injection; `AnswerQuestionUseCase` y `QueryRouter`
+    escapan delimitadores de prompt; `ExternalLLMAdapter` aplica
+    `max_tokens`; todas las funciones `SECURITY DEFINER`/RPC de Supabase
+    fijan `SET search_path = public` y revocan `SELECT (pairing_code_hash)`
+    para clientes; `SecretRedactingLogFilter` redacta tokens, API keys,
+    contraseñas en URIs y tracebacks (`exc_info`).
 
 ### UX en Frontend (`web/`)
 -   No exponer jerga técnica de arquitectura (`RAG`, `SQL`, `MVP`, `OCR`,

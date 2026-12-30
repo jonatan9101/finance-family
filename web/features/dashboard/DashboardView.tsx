@@ -5,6 +5,7 @@ import { FamilyAccount, FinancialEntry, FinancialSummary, api } from "@/lib/api"
 
 interface DashboardViewProps {
   householdId: string;
+  canManageAccounts?: boolean;
 }
 
 const ACCOUNT_TYPE_LABELS: Record<string, string> = {
@@ -15,7 +16,10 @@ const ACCOUNT_TYPE_LABELS: Record<string, string> = {
   digital_wallet: "Billetera digital",
 };
 
-export default function DashboardView({ householdId }: DashboardViewProps) {
+export default function DashboardView({
+  householdId,
+  canManageAccounts = true,
+}: DashboardViewProps) {
   const [summary, setSummary] = useState<FinancialSummary | null>(null);
   const [movements, setMovements] = useState<FinancialEntry[]>([]);
   const [accounts, setAccounts] = useState<FamilyAccount[]>([]);
@@ -67,6 +71,22 @@ export default function DashboardView({ householdId }: DashboardViewProps) {
     }
   };
 
+  const handleExportCsv = async () => {
+    try {
+      const blob = await api.downloadMovementsCsv(householdId);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `movimientos_${householdId}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch (err: any) {
+      setError(err.message || "No pudimos exportar los movimientos.");
+    }
+  };
+
   useEffect(() => {
     if (householdId) {
       loadData();
@@ -89,13 +109,13 @@ export default function DashboardView({ householdId }: DashboardViewProps) {
           </p>
         </div>
         <div className="flex items-center gap-3">
-          <a
-            href={api.getExportCsvUrl(householdId)}
-            download
+          <button
+            type="button"
+            onClick={handleExportCsv}
             className="inline-flex items-center px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-medium rounded-lg shadow-sm transition"
           >
             Exportar a CSV
-          </a>
+          </button>
           <button
             onClick={loadData}
             className="px-3 py-2 bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 text-sm font-medium rounded-lg shadow-sm transition"
@@ -155,12 +175,14 @@ export default function DashboardView({ householdId }: DashboardViewProps) {
               Cada ingreso o gasto aprobado se asienta en una de estas cuentas para controlar de dónde sale o entra el dinero.
             </p>
           </div>
-          <button
-            onClick={() => setShowAccountModal(true)}
-            className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-lg transition"
-          >
-            + Nueva Cuenta
-          </button>
+          {canManageAccounts && (
+            <button
+              onClick={() => setShowAccountModal(true)}
+              className="px-3 py-1.5 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-lg transition"
+            >
+              + Nueva Cuenta
+            </button>
+          )}
         </div>
         <div className="flex flex-wrap gap-2.5">
           {accounts

@@ -1,6 +1,8 @@
+import logging
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 from backend.app.api.dependencies import get_container_dep, get_current_user_id, normalize_user_id
+from backend.app.api.rate_limit import rate_limit
 from backend.app.api.schemas import (
     AccountResponse,
     AddMemberRequest,
@@ -13,6 +15,10 @@ from backend.app.application.use_cases.exceptions import (
     HouseholdNotFoundException,
     UnauthorizedHouseholdAccessException,
 )
+from backend.app.application.use_cases.households.manage_household_accounts_use_case import (
+    CreateHouseholdAccountCommand,
+    DeactivateHouseholdAccountCommand,
+)
 from backend.app.application.use_cases.households.manage_household_members_use_case import (
     AddHouseholdMemberCommand,
 )
@@ -22,6 +28,7 @@ from backend.app.domain.shared.enums import AccountType, HouseholdRole
 from backend.app.domain.shared.exceptions import InvariantViolationException
 
 router = APIRouter(prefix="/api/households", tags=["Households"])
+security_logger = logging.getLogger("backend.app.security")
 
 
 def _map_account(a) -> AccountResponse:
@@ -52,7 +59,12 @@ def _map_household(h: Household, current_user_id: Optional[str] = None) -> House
     )
 
 
-@router.post("", response_model=HouseholdResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "",
+    response_model=HouseholdResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limit(bucket="create_household", max_requests=20, window_seconds=60))],
+)
 async def create_household(
     req: CreateHouseholdRequest,
     user_id: str = Depends(get_current_user_id),
@@ -64,6 +76,7 @@ async def create_household(
         default_currency=req.default_currency,
     )
     container.household_repo.save(household)
+    security_logger.info("Audit event=household_created household_id=%s", household.id)
     return _map_household(household, user_id)
 
 
@@ -86,11 +99,16 @@ async def get_household(
     if not h:
         raise HTTPException(status_code=404, detail="Hogar no encontrado")
     if not h.is_member(user_id):
+        security_logger.warning("Audit event=forbidden_access resource=household household_id=%s", household_id)
         raise HTTPException(status_code=403, detail="No autorizado para acceder a este hogar")
     return _map_household(h, user_id)
 
 
-@router.post("/{household_id}/members", response_model=HouseholdResponse)
+@router.post(
+    "/{household_id}/members",
+    response_model=HouseholdResponse,
+    dependencies=[Depends(rate_limit(bucket="manage_members", max_requests=30, window_seconds=60))],
+)
 async def add_member(
     household_id: str,
     req: AddMemberRequest,
@@ -107,12 +125,15 @@ async def add_member(
                 role=HouseholdRole(req.role) if req.role is not None else None,
             )
         )
+        security_logger.info("Audit event=member_updated household_id=%s", household_id)
         return _map_household(updated, user_id)
     except HouseholdNotFoundException:
         raise HTTPException(status_code=404, detail="Hogar no encontrado")
     except AdminRoleRequiredException as exc:
+        security_logger.warning("Audit event=admin_required action=add_member household_id=%s", household_id)
         raise HTTPException(status_code=403, detail=str(exc))
     except UnauthorizedHouseholdAccessException:
+        security_logger.warning("Audit event=forbidden_access action=add_member household_id=%s", household_id)
         raise HTTPException(status_code=403, detail="No autorizado para gestionar miembros de este hogar")
     except InvariantViolationException as exc:
         raise HTTPException(status_code=400, detail=str(exc))
@@ -128,57 +149,82 @@ async def list_accounts(
     if not h:
         raise HTTPException(status_code=404, detail="Hogar no encontrado")
     if not h.is_member(user_id):
+        security_logger.warning("Audit event=forbidden_access resource=accounts household_id=%s", household_id)
         raise HTTPException(status_code=403, detail="No autorizado para consultar cuentas de este hogar")
     return [_map_account(a) for a in h.list_accounts()]
 
 
-@router.post("/{household_id}/accounts", response_model=AccountResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/{household_id}/accounts",
+    response_model=AccountResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limit(bucket="manage_accounts", max_requests=30, window_seconds=60))],
+)
 async def create_account(
     household_id: str,
     req: CreateAccountRequest,
     user_id: str = Depends(get_current_user_id),
     container: AppContainer = Depends(get_container_dep),
 ) -> AccountResponse:
-    h = container.household_repo.get_by_id(household_id)
-    if not h:
-        raise HTTPException(status_code=404, detail="Hogar no encontrado")
-    if not h.is_member(user_id):
-        raise HTTPException(status_code=403, detail="No autorizado para crear cuentas en este hogar")
-
     try:
         acc_type = AccountType(req.account_type)
     except ValueError:
-        raise HTTPException(status_code=400, detail=f"Tipo de cuenta inválido: '{req.account_type}'")
+        raise HTTPException(status_code=400, detail="Tipo de cuenta inválido.")
 
     try:
-        account = h.add_account(
-            name=req.name,
-            account_type=acc_type,
-            currency=req.currency,
-            institution=req.institution,
-            last4=req.last4,
+        account = container.manage_household_accounts_uc.create_account(
+            CreateHouseholdAccountCommand(
+                household_id=household_id,
+                actor_user_id=user_id,
+                name=req.name,
+                account_type=acc_type,
+                currency=req.currency,
+                institution=req.institution,
+                last4=req.last4,
+            )
         )
-        container.household_repo.save(h)
+        security_logger.info("Audit event=account_created household_id=%s account_id=%s", household_id, account.id)
         return _map_account(account)
+    except HouseholdNotFoundException:
+        raise HTTPException(status_code=404, detail="Hogar no encontrado")
+    except AdminRoleRequiredException as exc:
+        security_logger.warning("Audit event=admin_required action=create_account household_id=%s", household_id)
+        raise HTTPException(status_code=403, detail=str(exc))
+    except UnauthorizedHouseholdAccessException:
+        security_logger.warning("Audit event=forbidden_access action=create_account household_id=%s", household_id)
+        raise HTTPException(status_code=403, detail="No autorizado para crear cuentas en este hogar")
     except InvariantViolationException as exc:
         raise HTTPException(status_code=400, detail=str(exc))
 
 
-@router.delete("/{household_id}/accounts/{account_id}", response_model=AccountResponse)
+@router.delete(
+    "/{household_id}/accounts/{account_id}",
+    response_model=AccountResponse,
+    dependencies=[Depends(rate_limit(bucket="manage_accounts", max_requests=30, window_seconds=60))],
+)
 async def deactivate_account(
     household_id: str,
     account_id: str,
     user_id: str = Depends(get_current_user_id),
     container: AppContainer = Depends(get_container_dep),
 ) -> AccountResponse:
-    h = container.household_repo.get_by_id(household_id)
-    if not h:
-        raise HTTPException(status_code=404, detail="Hogar no encontrado")
-    if not h.is_member(user_id):
-        raise HTTPException(status_code=403, detail="No autorizado para gestionar cuentas en este hogar")
     try:
-        account = h.deactivate_account(account_id)
-        container.household_repo.save(h)
+        account = container.manage_household_accounts_uc.deactivate_account(
+            DeactivateHouseholdAccountCommand(
+                household_id=household_id,
+                actor_user_id=user_id,
+                account_id=account_id,
+            )
+        )
+        security_logger.info("Audit event=account_deactivated household_id=%s account_id=%s", household_id, account.id)
         return _map_account(account)
+    except HouseholdNotFoundException:
+        raise HTTPException(status_code=404, detail="Hogar no encontrado")
+    except AdminRoleRequiredException as exc:
+        security_logger.warning("Audit event=admin_required action=deactivate_account household_id=%s", household_id)
+        raise HTTPException(status_code=403, detail=str(exc))
+    except UnauthorizedHouseholdAccessException:
+        security_logger.warning("Audit event=forbidden_access action=deactivate_account household_id=%s", household_id)
+        raise HTTPException(status_code=403, detail="No autorizado para gestionar cuentas en este hogar")
     except InvariantViolationException as exc:
         raise HTTPException(status_code=400, detail=str(exc))

@@ -236,7 +236,7 @@ def test_query_router_word_boundaries_evidence_nosniff_and_llm_exponential_backo
     ).json()["id"]
     imp = client.post(
         f"/api/households/{hh_id}/imports/receipt",
-        files={"file": ("recibo.png", io.BytesIO(b"SIMULATED_PNG_RECEIPT_HEADER_TOTAL_50000"), "image/png")},
+        files={"file": ("recibo.png", io.BytesIO(b"\x89PNG\r\n\x1a\nSIMULATED_PNG_RECEIPT_HEADER_TOTAL_50000"), "image/png")},
         headers=hdr,
     ).json()
     ev_res = client.get(

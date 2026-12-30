@@ -89,7 +89,7 @@ def test_end_to_end_full_lifecycle(persistent_e2e_env):
     # ---------------------------------------------------------
     # 3. Receipt Image Ingestion (OCR)
     # ---------------------------------------------------------
-    receipt_fake_bytes = b"FAKE_IMAGE_RECEIPT_CONTENT_DROGUERIA_REBAJA_47000"
+    receipt_fake_bytes = b"\x89PNG\r\n\x1a\nFAKE_IMAGE_RECEIPT_CONTENT_DROGUERIA_REBAJA_47000"
     res_rec = client.post(
         f"/api/households/{household_id}/imports/receipt",
         files={"file": ("factura_farmacia.png", io.BytesIO(receipt_fake_bytes), "image/png")},

@@ -42,6 +42,9 @@ from backend.app.application.use_cases.financial_entries import (
     GetFinancialReportUseCase,
     GetMovementEvidenceUrlUseCase,
 )
+from backend.app.application.use_cases.households.manage_household_accounts_use_case import (
+    ManageHouseholdAccountsUseCase,
+)
 from backend.app.application.use_cases.households.manage_household_members_use_case import (
     ManageHouseholdMembersUseCase,
 )
@@ -104,6 +107,7 @@ class AppContainer:
     discard_entry_uc: DiscardFinancialEntryUseCase
     get_report_uc: GetFinancialReportUseCase
     get_movement_evidence_url_uc: GetMovementEvidenceUrlUseCase
+    manage_household_accounts_uc: ManageHouseholdAccountsUseCase
     manage_household_members_uc: ManageHouseholdMembersUseCase
     manage_telegram_channel_uc: ManageTelegramChannelUseCase
     handle_telegram_event_uc: HandleTelegramChannelEventUseCase
@@ -226,10 +230,16 @@ def build_container(
             else "https://api.openai.com/v1"
         )
         default_model = "gemini-3.5-flash-lite" if "generativelanguage.googleapis.com" in os.getenv("LLM_BASE_URL", default_base) else "gpt-4o-mini"
+        raw_max_tokens = os.getenv("LLM_MAX_TOKENS", "1024").strip()
+        try:
+            llm_max_tokens = max(128, min(4096, int(raw_max_tokens)))
+        except ValueError:
+            llm_max_tokens = 1024
         llm_provider = ExternalLLMAdapter(
             api_key=llm_key,
             model=os.getenv("LLM_MODEL", default_model),
             base_url=os.getenv("LLM_BASE_URL", default_base),
+            max_tokens=llm_max_tokens,
         )
 
     if use_mock_ai or not emb_key:
@@ -292,6 +302,7 @@ def build_container(
         financial_entry_repo=financial_entry_repo,
         file_storage=file_storage,
     )
+    manage_household_accounts_uc = ManageHouseholdAccountsUseCase(household_repo=household_repo)
     manage_household_members_uc = ManageHouseholdMembersUseCase(household_repo=household_repo)
     manage_telegram_channel_uc = ManageTelegramChannelUseCase(
         household_repo=household_repo,
@@ -379,6 +390,7 @@ def build_container(
         discard_entry_uc=discard_entry_uc,
         get_report_uc=get_report_uc,
         get_movement_evidence_url_uc=get_movement_evidence_url_uc,
+        manage_household_accounts_uc=manage_household_accounts_uc,
         manage_household_members_uc=manage_household_members_uc,
         manage_telegram_channel_uc=manage_telegram_channel_uc,
         handle_telegram_event_uc=handle_telegram_event_uc,

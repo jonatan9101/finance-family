@@ -2,6 +2,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException
 from backend.app.api.dependencies import get_container_dep, get_current_user_id
 from backend.app.api.error_handlers import raise_ai_http_exception
+from backend.app.api.rate_limit import rate_limit
 from backend.app.api.schemas import (
     AskQuestionApiRequest,
     AskQuestionApiResponse,
@@ -19,7 +20,11 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/households/{household_id}/ai", tags=["AI"])
 
 
-@router.post("/ask", response_model=AskQuestionApiResponse)
+@router.post(
+    "/ask",
+    response_model=AskQuestionApiResponse,
+    dependencies=[Depends(rate_limit(bucket="ai_ask", max_requests=15, window_seconds=60))],
+)
 async def ask_question(
     household_id: str,
     req_body: AskQuestionApiRequest,

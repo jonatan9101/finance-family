@@ -15,7 +15,7 @@ from backend.app.domain.shared.enums import MessagingChannelStatus, MessagingPro
 
 PAIRING_CODE_PREFIX = "FAM"
 PAIRING_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # Base32 without ambiguous 0/O/1/I/L
-PAIRING_CODE_LENGTH = 6
+PAIRING_CODE_LENGTH = 8  # >39 bits of entropy against distributed guessing
 PAIRING_TTL_SECONDS = 600  # 10 minutes
 
 CHANNEL_STATUS_LABELS = {

@@ -469,6 +469,8 @@ export default function ReviewView({ householdId, onReviewCompleted }: ReviewVie
                   <iframe
                     src={evidencePreviewUrl}
                     title={evidenceFileName || "Comprobante PDF"}
+                    sandbox="allow-same-origin"
+                    referrerPolicy="no-referrer"
                     className="w-full h-[65vh] rounded-lg border border-slate-200 bg-white"
                   />
                 ) : (

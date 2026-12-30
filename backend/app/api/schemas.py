@@ -11,16 +11,16 @@ class CreateHouseholdRequest(BaseModel):
 
 
 class AddMemberRequest(BaseModel):
-    user_id: str = Field(..., min_length=1)
+    user_id: str = Field(..., min_length=1, max_length=128)
     role: Optional[str] = Field(default=None, pattern="^(admin|member)$")
 
 
 class CreateAccountRequest(BaseModel):
     name: str = Field(..., min_length=2, max_length=100)
-    account_type: str = Field(default="savings")
+    account_type: str = Field(default="savings", max_length=32)
     currency: Optional[str] = Field(default=None, min_length=3, max_length=3)
     institution: Optional[str] = Field(default=None, max_length=100)
-    last4: Optional[str] = Field(default=None, max_length=4)
+    last4: Optional[str] = Field(default=None, pattern="^[0-9]{4}$")
 
 
 class AccountResponse(BaseModel):
@@ -83,20 +83,20 @@ class ImportReceiptApiResponse(BaseModel):
 
 # Financial movement review schemas
 class ApproveMovementRequest(BaseModel):
-    account_id: Optional[str] = None
+    account_id: Optional[str] = Field(default=None, max_length=64)
 
 
 class CorrectMovementRequest(BaseModel):
-    amount: Decimal = Field(..., gt=0)
-    category: str = Field(..., min_length=1)
-    description: str = Field(..., min_length=1)
+    amount: Decimal = Field(..., gt=0, le=Decimal("999999999999.99"))
+    category: str = Field(..., min_length=1, max_length=80)
+    description: str = Field(..., min_length=1, max_length=300)
     transaction_date: date
-    currency: str = Field(default="COP")
-    account_id: Optional[str] = None
+    currency: str = Field(default="COP", min_length=3, max_length=3)
+    account_id: Optional[str] = Field(default=None, max_length=64)
 
 
 class DiscardMovementRequest(BaseModel):
-    reason: str = Field(..., min_length=3)
+    reason: str = Field(..., min_length=3, max_length=500)
 
 
 class FinancialEntryResponse(BaseModel):
@@ -160,7 +160,7 @@ class FinancialSummaryResponse(BaseModel):
 
 # AI QA Schemas
 class AskQuestionApiRequest(BaseModel):
-    question: str = Field(..., min_length=3)
+    question: str = Field(..., min_length=3, max_length=1000)
     top_k: int = Field(default=5, ge=1, le=20)
 
 

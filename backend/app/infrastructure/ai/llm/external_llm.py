@@ -25,6 +25,7 @@ class ExternalLLMAdapter(LLMProvider):
         timeout_seconds: float = 30.0,
         max_retries: int = 2,
         base_backoff_seconds: float = 1.0,
+        max_tokens: int = 1024,
         client: Optional[httpx.AsyncClient] = None,
         sleep_fn: Optional[Callable[[float], Awaitable[None]]] = None,
     ) -> None:
@@ -34,6 +35,7 @@ class ExternalLLMAdapter(LLMProvider):
         self.timeout_seconds = timeout_seconds
         self.max_retries = max(0, int(max_retries))
         self.base_backoff_seconds = max(0.0, float(base_backoff_seconds))
+        self.max_tokens = max(128, min(4096, int(max_tokens)))
         self._client = client
         self._sleep = sleep_fn or asyncio.sleep
 
@@ -72,6 +74,7 @@ class ExternalLLMAdapter(LLMProvider):
             "model": self.model,
             "messages": messages,
             "temperature": temperature,
+            "max_tokens": self.max_tokens,
         }
 
         if response_schema:

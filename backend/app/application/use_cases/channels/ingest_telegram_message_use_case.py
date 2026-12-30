@@ -25,6 +25,10 @@ from backend.app.application.services.extract_and_index_source_service import (
     ExtractAndIndexSourceService,
     extract_voucher_code,
 )
+from backend.app.application.services.media_validation import (
+    MAX_RECEIPT_UPLOAD_BYTES,
+    canonicalize_filename_for_mime,
+)
 from backend.app.application.use_cases.channels.substantive_filter import is_substantive_message
 from backend.app.domain.import_batch.import_batch import ImportBatch
 from backend.app.domain.shared.enums import MessagingProvider, ProcessingStatus, SourceType
@@ -34,43 +38,10 @@ from backend.app.domain.source_item.source_item import SourceItem
 
 logger = logging.getLogger(__name__)
 
-MAX_TELEGRAM_FILE_BYTES = 10 * 1024 * 1024  # 10 MB
+MAX_TELEGRAM_FILE_BYTES = MAX_RECEIPT_UPLOAD_BYTES
 SUPPORTED_ATTACHMENT_MIMES = frozenset(
     {"image/jpeg", "image/jpg", "image/png", "image/webp", "application/pdf"}
 )
-
-_MIME_TO_CANONICAL_EXT = {
-    "image/jpeg": ".jpg",
-    "image/jpg": ".jpg",
-    "image/png": ".png",
-    "image/webp": ".webp",
-    "application/pdf": ".pdf",
-}
-
-_COMPATIBLE_EXTS_BY_MIME = {
-    "image/jpeg": (".jpg", ".jpeg"),
-    "image/jpg": (".jpg", ".jpeg"),
-    "image/png": (".png",),
-    "image/webp": (".webp",),
-    "application/pdf": (".pdf",),
-}
-
-
-def canonicalize_filename_for_mime(raw_filename: Optional[str], mime_type: str) -> str:
-    """Derives a safe storage filename whose extension strictly matches the validated binary MIME type."""
-    normalized_mime = (mime_type or "").lower().strip()
-    canonical_ext = _MIME_TO_CANONICAL_EXT.get(normalized_mime, ".bin")
-    allowed_exts = _COMPATIBLE_EXTS_BY_MIME.get(normalized_mime, (canonical_ext,))
-
-    base_raw = os.path.basename((raw_filename or "").replace("\\", "/")).strip()
-    if not base_raw:
-        return f"comprobante{canonical_ext}"
-
-    stem, ext = os.path.splitext(base_raw)
-    clean_stem = stem.strip() or "comprobante"
-    if ext.lower() in allowed_exts:
-        return f"{clean_stem}{ext.lower()}"
-    return f"{clean_stem}{canonical_ext}"
 
 
 async def _extract_text_non_blocking(

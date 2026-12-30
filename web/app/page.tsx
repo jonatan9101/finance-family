@@ -128,7 +128,14 @@ export default function HomePage() {
           </div>
         ) : (
           <>
-            {activeTab === "dashboard" && <DashboardView householdId={selectedHouseholdId} />}
+            {activeTab === "dashboard" && (
+              <DashboardView
+                householdId={selectedHouseholdId}
+                canManageAccounts={
+                  households.find((h) => h.id === selectedHouseholdId)?.current_user_role === "admin"
+                }
+              />
+            )}
             {activeTab === "imports" && (
               <ImportView
                 householdId={selectedHouseholdId}

@@ -145,13 +145,13 @@ supabase status
 
 1. Crear el bot en `@BotFather` (`/newbot`) y **ejecutar obligatoriamente `/setprivacy` → `Disable`** para permitir la lectura pasiva de mensajes ordinarios en el grupo familiar.
 2. Configurar en `backend/.env`: `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME` y `TELEGRAM_POLLING_ENABLED=true`.
-3. En la sección **Subir Recibos y Chats**, el Administrador del hogar pulsa **"Conectar Grupo de Telegram"**, agrega el bot al grupo y envía `/vincular FAM-XXXXXX` una sola vez. El bot emite una única confirmación breve y opera en silencio absoluto. *(Ver guía detallada y ADR en [docs/adr/0001-telegram-long-polling-and-pypdf-extractor.md](./docs/adr/0001-telegram-long-polling-and-pypdf-extractor.md) y [docs/local/local_deploy.md](./docs/local/local_deploy.md)).*
+3. En la sección **Subir Recibos y Chats**, el Administrador del hogar pulsa **"Conectar Grupo de Telegram"**, agrega el bot al grupo y envía `/vincular FAM-XXXXXXXX` una sola vez. El bot emite una única confirmación breve y opera en silencio absoluto. *(Ver guía detallada y ADR en [docs/adr/0001-telegram-long-polling-and-pypdf-extractor.md](./docs/adr/0001-telegram-long-polling-and-pypdf-extractor.md) y [docs/local/local_deploy.md](./docs/local/local_deploy.md)).*
 
 ---
 
 ## 4. Ejecución de Pruebas y Verificación
 
-La suite de pruebas cuenta con **199 pruebas automatizadas** (dominio DDD puro, casos de uso, repositorios, contratos API, los 10 bloques de seguridad/casos negativos, E2E con recuperación tras apagado de 24h y las 7 pruebas de integración reales contra Supabase Local Docker con PostgreSQL + `pgvector` + FTS español + RLS anti-escalación + Storage privado).
+La suite de pruebas cuenta con **214 pruebas automatizadas** (dominio DDD puro, casos de uso, repositorios, contratos API, los 10 bloques de seguridad de Telegram, la suite de endurecimiento **OWASP Web/API/LLM Top 10** en `test_owasp_hardening.py`, E2E con recuperación tras apagado de 24h y pruebas de integración reales contra Supabase Local Docker con PostgreSQL + `pgvector` + FTS español + RLS endurecido + Storage privado).
 
 ### 4.1 Ejecutar Suite Completa del Backend
 
@@ -193,7 +193,7 @@ npm run build --prefix web
 ```
 
 - **Integración Continua (`.github/workflows/`):**
-  - `ci.yml`: ejecuta en un clon limpio la suite completa de `pytest` sobre **Python 3.12** (con Tesseract en español) y `npm ci` + `npm run typecheck` + `npm run build` sobre **Node.js 20** (validando el cliente versionado `web/lib/api.ts`).
+  - `ci.yml`: ejecuta en un clon limpio con permisos mínimos (`contents: read`) la auditoría de dependencias (`pip-audit` y `npm audit --audit-level=high`), la suite completa de `pytest` sobre **Python 3.12** (con Tesseract en español) y `npm ci` + `npm run typecheck` + `npm run build` sobre **Node.js 20** (validando el cliente versionado `web/lib/api.ts`).
   - `docs-sync-check.yml`: valida automáticamente que cada cambio en `domain/`, `application/`, `api/`, `infrastructure/` o `web/` sincronice su documentación maestra en el mismo commit.
 
 ---

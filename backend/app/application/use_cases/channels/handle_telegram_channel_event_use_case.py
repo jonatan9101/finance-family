@@ -32,18 +32,30 @@ ALLOWED_GROUP_CHAT_TYPES = frozenset({"group", "supergroup"})
 
 
 class PairingRateLimiter:
-    """Bounded in-memory rate limiter for failed /vincular attempts (max 5 failures / 10 min per chat_id)."""
+    """Bounded in-memory rate limiter for failed /vincular attempts.
+
+    Enforces both per-chat throttling (max 5 failures / 10 min per chat_id)
+    and a global distributed-guessing cap (max 30 failures / 10 min across all chats).
+    """
 
     def __init__(
         self,
         max_attempts: int = 5,
         window_seconds: int = 600,
         max_tracked_chats: int = 500,
+        max_global_attempts: int = 30,
     ) -> None:
         self.max_attempts = max_attempts
+        self.max_global_attempts = max(max_attempts, int(max_global_attempts))
         self.window = timedelta(seconds=window_seconds)
         self.max_tracked_chats = max_tracked_chats
         self._attempts: OrderedDict[str, List[datetime]] = OrderedDict()
+        self._global_attempts: List[datetime] = []
+
+    def _prune_global(self, now: datetime) -> List[datetime]:
+        cutoff = now - self.window
+        self._global_attempts = [ts for ts in self._global_attempts if ts >= cutoff]
+        return self._global_attempts
 
     def _prune(self, chat_id: str, now: datetime) -> List[datetime]:
         cutoff = now - self.window
@@ -56,10 +68,14 @@ class PairingRateLimiter:
         return recent
 
     def is_limited(self, chat_id: str, now: datetime) -> bool:
+        if len(self._prune_global(now)) >= self.max_global_attempts:
+            return True
         recent = self._prune(chat_id, now)
         return len(recent) >= self.max_attempts
 
     def record_failure(self, chat_id: str, now: datetime) -> None:
+        self._prune_global(now)
+        self._global_attempts.append(now)
         recent = self._prune(chat_id, now)
         recent.append(now)
         self._attempts[chat_id] = recent
@@ -198,12 +214,33 @@ class HandleTelegramChannelEventUseCase:
         if household is None:
             return TelegramChannelEventResult(action="ignored", reason="unlinked_chat_migration")
 
+        # Prevent cross-tenant collision if new_external_chat_id already belongs to another household
+        target_owner = self.household_repo.get_by_messaging_chat(
+            MessagingProvider.TELEGRAM, update.migrate_to_chat_id
+        )
+        if target_owner is not None and target_owner.id != household.id:
+            logger.warning(
+                "Rejected Telegram chat migration due to existing link conflict update_id=%s",
+                update.update_id,
+            )
+            return TelegramChannelEventResult(action="ignored", reason="migration_target_already_linked")
+
         household.migrate_messaging_chat(
             provider=MessagingProvider.TELEGRAM,
             new_external_chat_id=update.migrate_to_chat_id,
             now=current,
         )
-        self.household_repo.save(household)
+        try:
+            self.household_repo.save(household)
+        except Exception as exc:
+            exc_name = exc.__class__.__name__.lower()
+            if "integrity" in exc_name or "unique" in exc_name:
+                logger.warning(
+                    "Telegram chat migration skipped on uniqueness conflict update_id=%s",
+                    update.update_id,
+                )
+                return TelegramChannelEventResult(action="ignored", reason="migration_uniqueness_conflict")
+            raise
         logger.info(
             "Telegram group migrated to supergroup household_id=%s update_id=%s",
             household.id,

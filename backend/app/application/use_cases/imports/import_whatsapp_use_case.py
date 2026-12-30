@@ -12,6 +12,7 @@ from backend.app.application.services.document_chunker import DocumentChunker
 from backend.app.application.services.extract_and_index_source_service import (
     ExtractAndIndexSourceService,
 )
+from backend.app.application.services.media_validation import MAX_WHATSAPP_MESSAGES
 from backend.app.application.use_cases.exceptions import (
     HouseholdNotFoundException,
     UnauthorizedHouseholdAccessException,
@@ -19,6 +20,7 @@ from backend.app.application.use_cases.exceptions import (
 )
 from backend.app.domain.import_batch.import_batch import ImportBatch
 from backend.app.domain.shared.enums import ImportStatus, ProcessingStatus, SourceType
+from backend.app.domain.shared.exceptions import InvariantViolationException
 
 
 @dataclass(frozen=True)
@@ -53,6 +55,7 @@ class ImportWhatsAppUseCase:
         vector_repo: VectorRepository,
         embedding_provider: EmbeddingProvider,
         extract_and_index_service: Optional[ExtractAndIndexSourceService] = None,
+        max_messages: int = MAX_WHATSAPP_MESSAGES,
     ) -> None:
         self.household_repo = household_repo
         self.batch_repo = batch_repo
@@ -63,6 +66,7 @@ class ImportWhatsAppUseCase:
         self.chunker = chunker
         self.vector_repo = vector_repo
         self.embedding_provider = embedding_provider
+        self.max_messages = max(1, int(max_messages))
         self.extract_and_index_service = extract_and_index_service or ExtractAndIndexSourceService(
             financial_entry_repo=financial_entry_repo,
             extractor=extractor,
@@ -106,6 +110,11 @@ class ImportWhatsAppUseCase:
                     candidates_extracted=0,
                     status=batch.status.value,
                     message="No se detectaron mensajes válidos en el archivo.",
+                )
+
+            if len(source_items) > self.max_messages:
+                raise InvariantViolationException(
+                    f"La conversación supera el límite máximo permitido de {self.max_messages} mensajes por carga."
                 )
 
             # Filter out duplicate messages already imported in this household (idempotency invariant)

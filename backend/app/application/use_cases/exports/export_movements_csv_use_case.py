@@ -1,5 +1,6 @@
 import csv
 import io
+import os
 from datetime import date
 from typing import Optional
 from backend.app.application.ports.repositories.financial_entry_repository import FinancialEntryRepository
@@ -9,6 +10,20 @@ from backend.app.application.use_cases.exceptions import (
     UnauthorizedHouseholdAccessException,
 )
 from backend.app.domain.shared.enums import MovementType, ReviewStatus
+
+
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def sanitize_csv_cell(value: Optional[str]) -> str:
+    """Neutralizes spreadsheet formula injection (OWASP CSV Injection) on text cells."""
+    if value is None:
+        return ""
+    text = str(value)
+    stripped = text.lstrip(" ")
+    if text.startswith(_CSV_FORMULA_PREFIXES) or stripped.startswith(_CSV_FORMULA_PREFIXES):
+        return f"'{text}"
+    return text
 
 
 class ExportMovementsCsvUseCase:
@@ -64,18 +79,25 @@ class ExportMovementsCsvUseCase:
         ])
 
         for e in entries:
+            raw_source = ""
+            if e.source_reference:
+                if e.source_reference.storage_path:
+                    raw_source = os.path.basename(e.source_reference.storage_path)
+                else:
+                    raw_source = e.source_reference.source_item_id or ""
+
             writer.writerow([
-                e.id,
+                sanitize_csv_cell(e.id),
                 e.transaction_date.value.isoformat(),
                 e.movement_type.value,
                 f"{e.amount.amount:.2f}",
                 e.amount.currency.code,
-                e.category.name,
-                e.description,
+                sanitize_csv_cell(e.category.name),
+                sanitize_csv_cell(e.description),
                 e.review_status.value,
-                e.approved_by or "",
+                sanitize_csv_cell(e.approved_by or ""),
                 e.approved_at.isoformat() if e.approved_at else "",
-                e.source_reference.storage_path or e.source_reference.source_item_id if e.source_reference else "",
+                sanitize_csv_cell(raw_source),
             ])
 
         return output.getvalue()

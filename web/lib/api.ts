@@ -225,10 +225,24 @@ export class ApiClient {
   }
 
   async fetchAuthenticatedEvidenceBlob(pathOrUrl: string): Promise<Blob> {
-    const target = pathOrUrl.startsWith("http://") || pathOrUrl.startsWith("https://")
+    const isAbsolute = pathOrUrl.startsWith("http://") || pathOrUrl.startsWith("https://");
+    const target = isAbsolute
       ? pathOrUrl
       : `${API_BASE_URL}${pathOrUrl.startsWith("/") ? pathOrUrl : `/${pathOrUrl}`}`;
-    const res = await fetch(target, { headers: this.headers() });
+
+    // Never leak auth headers to external origins outside API_BASE_URL
+    let sendAuthHeaders = !isAbsolute;
+    if (isAbsolute) {
+      try {
+        const targetOrigin = new URL(target).origin;
+        const apiOrigin = new URL(API_BASE_URL).origin;
+        sendAuthHeaders = targetOrigin === apiOrigin;
+      } catch {
+        sendAuthHeaders = false;
+      }
+    }
+
+    const res = await fetch(target, sendAuthHeaders ? { headers: this.headers() } : undefined);
     if (!res.ok) {
       throw new Error("No pudimos descargar la vista previa del comprobante.");
     }
@@ -416,6 +430,16 @@ export class ApiClient {
       );
     }
     return res.json();
+  }
+
+  async downloadMovementsCsv(householdId: string): Promise<Blob> {
+    const res = await fetch(`${API_BASE_URL}/api/households/${householdId}/exports/csv`, {
+      headers: this.headers(),
+    });
+    if (!res.ok) {
+      throw new Error(await this.extractErrorMessage(res, "No pudimos exportar los movimientos."));
+    }
+    return res.blob();
   }
 
   getExportCsvUrl(householdId: string): string {

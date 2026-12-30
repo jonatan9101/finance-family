@@ -11,13 +11,17 @@ from backend.app.application.ports.messaging_gateway import (
     MessagingUpdateSourcePort,
     TransientMessagingError,
 )
+from backend.app.application.services.media_validation import (
+    MAX_RECEIPT_UPLOAD_BYTES,
+    detect_supported_mime_by_magic_bytes,
+)
 from backend.app.domain.shared.enums import MessagingProvider
 from backend.app.infrastructure.messaging.log_security import configure_messaging_log_security
 
 
 logger = logging.getLogger(__name__)
 
-MAX_MEDIA_BYTES = 10 * 1024 * 1024  # 10 MB
+MAX_MEDIA_BYTES = MAX_RECEIPT_UPLOAD_BYTES
 
 _UNSUPPORTED_MEDIA_KEYS = (
     "sticker",
@@ -40,21 +44,6 @@ _MIME_TO_EXTENSION = {
     "image/webp": ".webp",
     "application/pdf": ".pdf",
 }
-
-
-def detect_supported_mime_by_magic_bytes(content: bytes) -> Optional[str]:
-    """Detects real media MIME type strictly from binary magic bytes (ignoring untrusted headers/extensions)."""
-    if not content:
-        return None
-    if content.startswith(b"\xff\xd8\xff"):
-        return "image/jpeg"
-    if content.startswith(b"\x89PNG\r\n\x1a\n"):
-        return "image/png"
-    if len(content) >= 12 and content[:4] == b"RIFF" and content[8:12] == b"WEBP":
-        return "image/webp"
-    if content.startswith(b"%PDF-"):
-        return "application/pdf"
-    return None
 
 
 class TelegramBotApiAdapter(MessagingUpdateSourcePort, MessagingOutboundPort):

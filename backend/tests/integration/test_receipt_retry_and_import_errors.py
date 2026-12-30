@@ -159,7 +159,7 @@ def test_receipt_ocr_failure_returns_422_and_save_after_completed_does_not_mask_
     )
     res_bad_ocr = client.post(
         f"/api/households/{hh_id}/imports/receipt",
-        files={"file": ("borroso.png", io.BytesIO(b"BLURRY_BYTES"), "image/png")},
+        files={"file": ("borroso.png", io.BytesIO(b"\x89PNG\r\n\x1a\nBLURRY_BYTES"), "image/png")},
         headers=headers,
     )
     assert res_bad_ocr.status_code == 422
@@ -188,7 +188,7 @@ def test_receipt_ocr_failure_returns_422_and_save_after_completed_does_not_mask_
                     household_id=hh_id,
                     user_id="admin-ocr",
                     filename="ok.png",
-                    file_bytes=b"VALID_BYTES_FINAL_SAVE_FAIL",
+                    file_bytes=b"\x89PNG\r\n\x1a\nVALID_BYTES_FINAL_SAVE_FAIL",
                     mime_type="image/png",
                 )
             )
@@ -235,7 +235,7 @@ def test_imports_endpoints_map_ai_401_504_502_and_domain_exception_400(tmp_path)
         )
         res = client.post(
             f"/api/households/{hh_id}/imports/receipt",
-            files={"file": (f"r_{idx}.png", io.BytesIO(f"BYTES_{idx}".encode()), "image/png")},
+            files={"file": (f"r_{idx}.png", io.BytesIO(b"\x89PNG\r\n\x1a\n" + f"BYTES_{idx}".encode()), "image/png")},
             headers=headers,
         )
         assert res.status_code == expected_status, f"Expected {expected_status} for {exc}, got {res.status_code}"

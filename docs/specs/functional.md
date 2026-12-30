@@ -69,7 +69,7 @@ ni modificar permisos.
 -   Creación y acceso a un hogar.
 -   Importación manual de chats exportados de WhatsApp en TXT.
 -   Carga manual de imágenes y comprobantes JPG, JPEG, PNG, WEBP y PDF.
--   Integración pasiva (modo solo lectura) con un grupo autorizado de Telegram por hogar: vinculación en 3 pasos por código temporal (`FAM-XXXXXX`, 10 min, exclusivo para Administrador del hogar), captura automática de mensajes de texto, fotos, álbumes y documentos PDF (con consolidación de nota adjunta/caption), deduplicación unificada, indexación selectiva de mensajes sustantivos y recuperación tras apagado (hasta 24 h).
+-   Integración pasiva (modo solo lectura) con un grupo autorizado de Telegram por hogar: vinculación en 3 pasos por código temporal (`FAM-XXXXXXXX`, 8 caracteres Base32, 10 min, exclusivo para Administrador del hogar), captura automática de mensajes de texto, fotos, álbumes y documentos PDF (con consolidación de nota adjunta/caption), deduplicación unificada, indexación selectiva de mensajes sustantivos y recuperación tras apagado (hasta 24 h).
 -   Asociación de adjuntos con mensajes cuando los nombres y referencias
     lo permitan.
 -   Lectura de mensajes, fechas, remitentes y texto multilínea.
@@ -368,10 +368,11 @@ ingresa el dinero y llevar un control financiero efectivo:
     Crédito*, *Billetera Digital / Nequi*).
 -   Al crear un hogar, se crea automáticamente una cuenta principal
     activa por defecto (*"Cuenta Principal"*).
--   Los usuarios del hogar pueden crear nuevas cuentas indicando nombre,
+-   Los **Administradores del hogar** (`role = admin`) pueden crear o desactivar cuentas indicando nombre,
     tipo de cuenta, entidad opcional y últimos 4 dígitos opcionales
     (útiles para identificar automáticamente comprobantes como `*7880` o
-    `*3408`).
+    `*3408`); todos los miembros del hogar pueden consultarlas y elegir la
+    cuenta al aprobar o corregir movimientos.
 -   Un movimiento candidato (`Pending`) detecta y pre-selecciona
     automáticamente la cuenta familiar a acreditar o debitar cuando el
     texto OCR del comprobante incluye los últimos 4 dígitos de la cuenta
@@ -401,9 +402,13 @@ Para proteger la integridad contable del hogar:
     los elementos ya procesados se omiten y los elementos incompletos se
     reprocesan de manera idempotente sin perder mensajes ni duplicar
     candidatos.
--   La carga de comprobantes admite imágenes en formato `JPEG`, `JPG`,
-    `PNG`, `WEBP` (`image/webp`), texto plano (`text/plain`) y `PDF`
-    (`application/pdf`), siempre almacenadas de forma privada por hogar, y
-    su vista previa en la bandeja de revisión protege contra cruces entre
-    movimientos seleccionados e incluye cierre por teclado (`Escape`) y
-    atributos accesibles de diálogo.
+-   La carga de comprobantes admite únicamente archivos validados por firma
+    binaria (`JPEG`, `JPG`, `PNG`, `WEBP` y `PDF`, máximo `10 MB`; chats
+    WhatsApp `.txt` máximo `5 MB` y `500` mensajes por carga), siempre
+    almacenados de forma privada por hogar con extensión canónica. Su vista
+    previa en la bandeja de revisión aplica `sandbox` sobre documentos PDF,
+    protege contra cruces entre movimientos seleccionados e incluye cierre
+    por teclado (`Escape`) y atributos accesibles de diálogo.
+-   La exportación oficial a CSV se descarga mediante solicitud autenticada
+    y neutraliza automáticamente cualquier celda susceptible de inyección de
+    fórmulas en hojas de cálculo (`=`, `+`, `-`, `@`).

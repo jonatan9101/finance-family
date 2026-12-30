@@ -63,7 +63,7 @@ def test_admin_pairing_code_generation_hash_storage_expiry_and_lifecycle() -> No
     t0 = datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc)
 
     pairing = uc.generate_pairing_code(hh.id, "admin-1", now=t0)
-    assert re.fullmatch(rf"FAM-[{PAIRING_CODE_ALPHABET}]{{6}}", pairing.code)
+    assert re.fullmatch(rf"FAM-[{PAIRING_CODE_ALPHABET}]{{8}}", pairing.code)
     assert pairing.command == f"/vincular {pairing.code}"
     assert pairing.expires_in_seconds == 600
     assert pairing.status == "pending_pairing"

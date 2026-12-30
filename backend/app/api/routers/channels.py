@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 from backend.app.api.dependencies import get_container_dep, get_current_user_id
+from backend.app.api.rate_limit import rate_limit
 from backend.app.api.schemas import (
     TelegramChannelStatusResponse,
     TelegramPairingCodeResponse,
@@ -49,7 +50,12 @@ async def get_telegram_channel_status(
         raise HTTPException(status_code=403, detail="No tienes permiso para acceder a este hogar.")
 
 
-@router.post("/pairing-code", response_model=TelegramPairingCodeResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/pairing-code",
+    response_model=TelegramPairingCodeResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limit(bucket="telegram_pairing_code", max_requests=5, window_seconds=600))],
+)
 async def generate_telegram_pairing_code(
     household_id: str,
     user_id: str = Depends(get_current_user_id),

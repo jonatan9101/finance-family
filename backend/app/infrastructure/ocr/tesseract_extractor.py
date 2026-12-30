@@ -1,10 +1,28 @@
-import io
+import logging
 import os
 import shutil
 import subprocess
 import tempfile
 from typing import Optional
 from backend.app.application.ports.image_text_extractor import ImageTextExtractor, OCRResult
+
+
+logger = logging.getLogger(__name__)
+_ALLOWED_IMAGE_SUFFIXES = frozenset({".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff"})
+
+
+def _safe_temp_image_suffix(image_bytes: bytes, filename: str) -> str:
+    """Derives a safe temporary file extension from binary magic bytes or strict allowlist."""
+    if image_bytes.startswith(b"\xff\xd8\xff"):
+        return ".jpg"
+    if image_bytes.startswith(b"\x89PNG\r\n\x1a\n"):
+        return ".png"
+    if len(image_bytes) >= 12 and image_bytes[:4] == b"RIFF" and image_bytes[8:12] == b"WEBP":
+        return ".webp"
+    ext = os.path.splitext(os.path.basename(filename or ""))[1].lower()
+    if ext in _ALLOWED_IMAGE_SUFFIXES:
+        return ext
+    return ".img"
 
 
 class TesseractImageTextExtractor(ImageTextExtractor):
@@ -54,10 +72,11 @@ class TesseractImageTextExtractor(ImageTextExtractor):
                 text="",
                 confidence=0.0,
                 is_success=False,
-                error_message=f"Tesseract executable '{self.tesseract_cmd}' not found on system PATH.",
+                error_message="OCR executable not found on system PATH.",
             )
 
-        with tempfile.NamedTemporaryFile(suffix=os.path.splitext(filename)[1], delete=False) as tmp:
+        safe_suffix = _safe_temp_image_suffix(image_bytes, filename)
+        with tempfile.NamedTemporaryFile(suffix=safe_suffix, delete=False) as tmp:
             tmp.write(image_bytes)
             tmp_path = tmp.name
 
@@ -80,11 +99,12 @@ class TesseractImageTextExtractor(ImageTextExtractor):
             )
 
             if result.returncode != 0:
+                logger.warning("Tesseract exited with non-zero status code=%s", result.returncode)
                 return OCRResult(
                     text="",
                     confidence=0.0,
                     is_success=False,
-                    error_message=result.stderr.strip() or "Tesseract execution failed",
+                    error_message="No pudimos leer el texto de la imagen. Verifica que el comprobante sea nítido y esté en un formato válido.",
                 )
 
             extracted = result.stdout.strip()
@@ -94,14 +114,15 @@ class TesseractImageTextExtractor(ImageTextExtractor):
                 text=extracted,
                 confidence=confidence,
                 is_success=True,
-                metadata={"language": self.language, "filename": filename},
+                metadata={"language": self.language, "filename": os.path.basename(filename or "")},
             )
         except Exception as exc:
+            logger.warning("OCR processing failed (%s)", exc.__class__.__name__)
             return OCRResult(
                 text="",
                 confidence=0.0,
                 is_success=False,
-                error_message=f"OCR processing error: {str(exc)}",
+                error_message="No fue posible procesar la imagen del comprobante en este momento.",
             )
         finally:
             if os.path.exists(tmp_path):

@@ -16,6 +16,11 @@ from backend.app.application.services.extract_and_index_source_service import (
     ExtractAndIndexSourceService,
     extract_voucher_code,
 )
+from backend.app.application.services.media_validation import (
+    MAX_RECEIPT_UPLOAD_BYTES,
+    canonicalize_filename_for_mime,
+    detect_supported_mime_by_magic_bytes,
+)
 from backend.app.application.use_cases.exceptions import (
     DuplicateImportApplicationException,
     HouseholdNotFoundException,
@@ -101,10 +106,24 @@ class ImportReceiptUseCase:
                 f"User {request.user_id} is not an authorized member of household {request.household_id}"
             )
 
+        # 0a. Strict binary magic-bytes & size validation (never trust client Content-Type or raw extension)
+        if not request.file_bytes:
+            raise UnreadableReceiptApplicationException("El archivo del comprobante está vacío.")
+        if len(request.file_bytes) > MAX_RECEIPT_UPLOAD_BYTES:
+            raise UnreadableReceiptApplicationException(
+                "El archivo del comprobante supera el tamaño máximo permitido (10 MB)."
+            )
+        detected_mime = detect_supported_mime_by_magic_bytes(request.file_bytes)
+        if not detected_mime:
+            raise UnreadableReceiptApplicationException(
+                "El archivo no corresponde a una imagen (JPG, PNG, WEBP) o documento PDF válido."
+            )
+        canonical_filename = canonicalize_filename_for_mime(request.filename, detected_mime)
+
         reusable_item: Optional[SourceItem] = None
         reusable_batch: Optional[ImportBatch] = None
 
-        # 0. Deduplication Guard 1: Exact file SHA-256 hash within this household (retryable if prior batch FAILED)
+        # 0b. Deduplication Guard 1: Exact file SHA-256 hash within this household (retryable if prior batch FAILED)
         file_hash = hashlib.sha256(request.file_bytes).hexdigest()
         existing_by_hash = self.source_item_repo.find_by_content_hash(request.household_id, file_hash)
         if existing_by_hash is not None:
@@ -119,7 +138,7 @@ class ImportReceiptUseCase:
             reusable_batch = prior_batch
 
         # 1. Perform non-blocking OCR before persisting so unreadable files and voucher duplicates are blocked cleanly
-        ocr_result = await self._run_ocr_non_blocking(request.file_bytes, request.filename)
+        ocr_result = await self._run_ocr_non_blocking(request.file_bytes, canonical_filename)
         if not ocr_result.is_success:
             raise UnreadableReceiptApplicationException(
                 ocr_result.error_message
@@ -145,12 +164,7 @@ class ImportReceiptUseCase:
                     reusable_item = existing_by_voucher
                     reusable_batch = voucher_batch
 
-        is_pdf = (
-            request.mime_type.lower().strip() == "application/pdf"
-            or request.filename.lower().endswith(".pdf")
-            or request.file_bytes.startswith(b"%PDF-")
-        )
-        source_type = SourceType.DOCUMENT if is_pdf else SourceType.IMAGE
+        source_type = SourceType.DOCUMENT if detected_mime == "application/pdf" else SourceType.IMAGE
 
         newly_uploaded_path: Optional[str] = None
         source_item_saved = False
@@ -166,18 +180,18 @@ class ImportReceiptUseCase:
                 except Exception:
                     storage_path = self.file_storage.save_file(
                         household_id=request.household_id,
-                        filename=request.filename,
+                        filename=canonical_filename,
                         content=request.file_bytes,
-                        mime_type=request.mime_type,
+                        mime_type=detected_mime,
                         subfolder="receipts",
                     )
                     newly_uploaded_path = storage_path
             else:
                 storage_path = self.file_storage.save_file(
                     household_id=request.household_id,
-                    filename=request.filename,
+                    filename=canonical_filename,
                     content=request.file_bytes,
-                    mime_type=request.mime_type,
+                    mime_type=detected_mime,
                     subfolder="receipts",
                 )
                 newly_uploaded_path = storage_path
@@ -193,7 +207,7 @@ class ImportReceiptUseCase:
                 batch = ImportBatch.create(
                     household_id=request.household_id,
                     source_type=source_type,
-                    original_filename=request.filename,
+                    original_filename=canonical_filename,
                 )
             batch.start_processing()
             self.batch_repo.save(batch)
@@ -206,7 +220,7 @@ class ImportReceiptUseCase:
                 source_item.extracted_text = ocr_result.text
                 source_item.storage_path = storage_path
                 source_item.content_hash = file_hash
-                source_item.attachment_name = request.filename
+                source_item.attachment_name = canonical_filename
                 source_item.processing_status = ProcessingStatus.PENDING
             else:
                 source_item = SourceItem(
@@ -219,7 +233,7 @@ class ImportReceiptUseCase:
                     storage_path=storage_path,
                     content_hash=file_hash,
                     processing_status=ProcessingStatus.PENDING,
-                    attachment_name=request.filename,
+                    attachment_name=canonical_filename,
                 )
             self.source_item_repo.save_all([source_item])
             source_item_saved = True
