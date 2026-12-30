@@ -780,6 +780,41 @@
         "Endpoints REST /api/households/{id}/accounts e interfaz web en DashboardView y ReviewView con selector de cuenta"
       ],
       "updated_at": "2026-11-23T21:49:00Z"
+    },
+    {
+      "id": "INFRA-001",
+      "title": "Integración real con Supabase Local (PostgreSQL, pgvector, FTS, RLS, Storage privado y JWT Auth)",
+      "description": "Corregir paridad de migraciones SQL y políticas RLS faltantes (accounts, household_members, storage.objects, image/webp), habilitar persistencia real con psycopg v3 y RAG nativo (match_document_chunks y text_search_document_chunks), implementar SupabaseStorageAdapter real con httpx, validar Bearer JWT con PyJWT y mapear determinísticamente X-User-Id no-UUID con uuid5 en PostgreSQL, manteniendo SQLite (:memory:) intacto para pruebas unitarias.",
+      "status": "completed",
+      "owner_agent": "integration-agent",
+      "dependencies": [
+        "SETUP-002",
+        "DATA-001",
+        "DOMAIN-005",
+        "INGEST-002",
+        "RAG-002",
+        "RAG-003"
+      ],
+      "acceptance_criteria": [
+        "Nueva migración SQL de paridad y RLS sin editar migraciones previas",
+        "Persistencia real PostgreSQL con psycopg v3 y /ready verificando conexión sin exponer credenciales",
+        "RAG nativo en PostgreSQL mediante match_document_chunks (VECTOR(1536)) y text_search_document_chunks (fts_spanish GIN)",
+        "SupabaseStorageAdapter real vía REST API con httpx y soporte image/webp",
+        "Validación HS256 JWT (SUPABASE_JWT_SECRET) y normalización determinística uuid5 de X-User-Id en modo PostgreSQL",
+        "Suite completa pytest sin regresiones + validación viva contra supabase start y supabase db reset"
+      ],
+      "verification": [
+        "backend/.venv/Scripts/python.exe -m pytest backend/tests -v (118 passed: 112 rápidas + 6 integración viva contra Supabase Local)",
+        "backend/.venv/Scripts/python.exe -m pytest backend/tests/integration/test_supabase_local_integration.py -v (6 passed in 8.27s)"
+      ],
+      "evidence": [
+        "Creada migración supabase/migrations/20261219000001_parity_rls_and_storage.sql aplicada exitosamente en Supabase Local (source_items parity, idx_source_items_hh_hash, RLS en accounts/household_members/storage.objects, image/webp en family-finance-files)",
+        "Agregados psycopg[binary]>=3.2.0 y PyJWT>=2.10.0 en backend/requirements.txt e instalados en backend/.venv",
+        "Actualizados database.py, sql_*_repository.py, vector_repository.py, text_retriever.py, supabase_storage.py, dependencies.py, households.py, health.py, file_storage.py y bootstrap.py",
+        "Agregadas pruebas unitarias/contrato en backend/tests/unit/test_supabase_adapters_and_auth.py (10 passed) y pruebas de integración reales contra Supabase Local en backend/tests/integration/test_supabase_local_integration.py (6 passed contra PostgreSQL, pgvector, FTS español, RLS multi-hogar, Storage privado con URL firmada, JWT HS256 y UUIDv5)",
+        "Generados backend/.env y web/.env.local (ignorados por Git) con credenciales reales de Supabase Local"
+      ],
+      "updated_at": "2026-12-22T09:38:30Z"
     }
   ]
 }
