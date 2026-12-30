@@ -1,0 +1,34 @@
+{
+  "feature": "{{FEATURE_SLUG}}",
+  "title": "{{FEATURE_TITLE}}",
+  "version": "1.0",
+  "status": "wip",
+  "created_at": "{{TIMESTAMP}}",
+  "updated_at": "{{TIMESTAMP}}",
+  "instructions": "Estados válidos por tarea: pending, in_progress, completed. Una feature solo puede finalizarse (/feature.finish) cuando TODAS las tareas están en estado completed con evidencia verificable.",
+  "statuses": [
+    "pending",
+    "in_progress",
+    "completed"
+  ],
+  "tasks": [
+    {
+      "id": "task-001",
+      "title": "Definir alcance y desglose técnico inicial",
+      "description": "Reemplazar esta tarea semilla con el desglose real de tareas de dominio, persistencia, aplicación, API, frontend y pruebas durante /feature.technical.",
+      "layer": "planning",
+      "status": "pending",
+      "owner_agent": "",
+      "dependencies": [],
+      "acceptance_criteria": [
+        "functional.md completado en 2 iteraciones (/feature.functional)",
+        "technical.md, architecture.md y tasks.json detallados (/feature.technical)"
+      ],
+      "verification": [],
+      "files_modified": [],
+      "evidence": [],
+      "notes": "",
+      "updated_at": "{{TIMESTAMP}}"
+    }
+  ]
+}

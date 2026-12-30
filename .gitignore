@@ -11,8 +11,8 @@ dist/
 downloads/
 eggs/
 .eggs/
-lib/
-lib64/
+/lib/
+/lib64/
 parts/
 sdist/
 var/
@@ -42,6 +42,7 @@ next-env.d.ts
 # Supabase Local
 .supabase/
 supabase/.temp/
+supabase/.branches/
 
 # Local Database & User Uploads
 *.db
